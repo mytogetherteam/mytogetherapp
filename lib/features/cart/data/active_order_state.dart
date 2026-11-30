@@ -148,9 +148,13 @@ class ActiveOrderItem {
   bool isVerified;
   String? deliveryProvider;
   String? deliveryProviderName;
+  String? lalamoveOrderId;
+  String? lalamoveStatus;
 
   bool get isLalamoveDelivery =>
       (deliveryProvider ?? '').toUpperCase() == 'LALAMOVE' ||
+      (lalamoveOrderId != null && lalamoveOrderId!.trim().isNotEmpty) ||
+      (lalamoveStatus != null && lalamoveStatus!.trim().isNotEmpty) ||
       (deliveryTrackingUrl ?? '').toLowerCase().contains('lalamove');
 
   bool get isOwnFleetDelivery =>
@@ -368,6 +372,8 @@ class ActiveOrderItem {
     this.isVerified = false,
     this.deliveryProvider,
     this.deliveryProviderName,
+    this.lalamoveOrderId,
+    this.lalamoveStatus,
     this.preferredOmiseMethod = 'PROMPTPAY',
     this.omiseExpiresAt,
     this.omiseQrImageUrl,
@@ -476,6 +482,8 @@ class ActiveOrderItem {
     'isVerified': isVerified,
     'deliveryProvider': deliveryProvider,
     'deliveryProviderName': deliveryProviderName,
+    'lalamoveOrderId': lalamoveOrderId,
+    'lalamoveStatus': lalamoveStatus,
     'omiseExpiresAt': omiseExpiresAt?.toIso8601String(),
     'omiseQrImageUrl': omiseQrImageUrl,
     'omiseChargeId': omiseChargeId,
@@ -578,9 +586,11 @@ class ActiveOrderItem {
         orderType: json['orderType'],
         backendStatus: json['backendStatus'],
         lastOrderNo: json['lastOrderNo'],
-        isVerified: json['isVerified'] as bool? ?? false,
+        isVerified: json['isVerified'] == true || json['isVerified'] == 1,
         deliveryProvider: json['deliveryProvider'] as String?,
         deliveryProviderName: json['deliveryProviderName'] as String?,
+        lalamoveOrderId: json['lalamoveOrderId']?.toString(),
+        lalamoveStatus: json['lalamoveStatus']?.toString(),
         omiseExpiresAt: json['omiseExpiresAt'] != null
             ? DateTime.tryParse(json['omiseExpiresAt'].toString())
             : null,
@@ -839,6 +849,7 @@ class ActiveOrderState extends ChangeNotifier {
     if (_primary != null) _primary!.routeDurationMins = val;
   }
   String? get riderName => _primary?.riderName;
+  String? get deliveryRiderName => riderName;
   String? get riderPhone => _primary?.riderPhone;
   String? get riderProfileUrl => _primary?.riderProfileUrl;
   String? get riderVehicleNumber => _primary?.riderVehicleNumber;
@@ -1085,12 +1096,14 @@ class ActiveOrderState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Marks an active order as verified, enforcing Omise direct payment channel.
+  /// Marks an active order as verified, enforcing Omise direct payment channel unless COD.
   void markOrderVerified(String orderId) {
     final item = _orders[orderId] ?? _orders[orderId.replaceAll('#', '')];
     if (item != null) {
       item.isVerified = true;
-      item.paymentChannel = 'OMISE';
+      if ((item.paymentChannel ?? '').toUpperCase() != 'COD') {
+        item.paymentChannel = 'OMISE';
+      }
       saveToPrefs();
       notifyListeners();
     }
@@ -1354,146 +1367,180 @@ class ActiveOrderState extends ChangeNotifier {
             : null) ??
         (data['rider'] is Map ? data['rider'] as Map : null);
 
-    final riderNameCandidate = _parseSafeString(
-      data['riderName'] ??
-          data['rider_name'] ??
-          data['driverName'] ??
-          data['driver_name'] ??
-          data['deliveryRiderName'] ??
-          data['delivery_rider_name'] ??
-          (driverMap != null
-              ? (driverMap['name'] ??
-                  driverMap['driverName'] ??
-                  driverMap['fullName'] ??
-                  driverMap['driver_name'])
-              : null),
-    );
-    if (riderNameCandidate != null && riderNameCandidate.isNotEmpty) {
-      item.riderName = riderNameCandidate;
+    final rawLalamoveId = _parseSafeString(data['lalamoveOrderId']);
+    if (rawLalamoveId != null && rawLalamoveId.isNotEmpty) {
+      item.lalamoveOrderId = rawLalamoveId;
     }
-
-    final phoneCandidate = data['riderPhone'] ??
-        data['rider_phone'] ??
-        data['driverPhone'] ??
-        data['driver_phone'] ??
-        data['driverMobile'] ??
-        data['deliveryPhoneNo'] ??
-        data['delivery_phone_no'] ??
-        (driverMap != null
-            ? (driverMap['phone'] ??
-                driverMap['contactNumber'] ??
-                driverMap['mobile'] ??
-                driverMap['phoneNumber'] ??
-                driverMap['phone_number'] ??
-                driverMap['contact'])
-            : null);
-    if (phoneCandidate != null) {
-      item.riderPhone = _parseSafeString(phoneCandidate);
+    final rawLalamoveStatus = _parseSafeString(data['lalamoveStatus'])?.toUpperCase();
+    if (rawLalamoveStatus != null && rawLalamoveStatus.isNotEmpty) {
+      item.lalamoveStatus = rawLalamoveStatus;
     }
-
-    final profileCandidate = _parseSafeString(
-      data['riderProfileUrl'] ??
-          data['rider_profile_url'] ??
-          data['driverProfileUrl'] ??
-          data['driver_profile_url'] ??
-          data['driverPhoto'] ??
-          data['driver_photo'] ??
-          data['driverAvatar'] ??
-          data['driver_avatar'] ??
-          data['riderPhoto'] ??
-          data['rider_photo'] ??
-          (driverMap != null
-              ? (driverMap['profileUrl'] ??
-                  driverMap['photo'] ??
-                  driverMap['avatar'] ??
-                  driverMap['picture'] ??
-                  driverMap['image'] ??
-                  driverMap['imageUrl'])
-              : null),
-    );
-    if (profileCandidate != null && profileCandidate.isNotEmpty) {
-      item.riderProfileUrl = profileCandidate;
+    if (data['isLalamove'] == true ||
+        (rawLalamoveId != null && rawLalamoveId.isNotEmpty) ||
+        (rawLalamoveStatus != null && rawLalamoveStatus.isNotEmpty)) {
+      item.deliveryProvider = 'LALAMOVE';
+      item.deliveryProviderName = 'Lalamove';
     }
+    final isDriverCancelledOrSearching =
+        data['isDriverCancelled'] == true ||
+        rawLalamoveStatus == 'ASSIGNING_DRIVER' ||
+        rawLalamoveStatus == 'REJECTED' ||
+        rawLalamoveStatus == 'CANCELED' ||
+        rawLalamoveStatus == 'CANCELLED' ||
+        rawLalamoveStatus == 'EXPIRED';
 
-    final vehicleCandidate = _parseSafeString(
-      data['riderVehicleNumber'] ??
-          data['rider_vehicle_number'] ??
-          data['driverVehicleNumber'] ??
-          data['driver_vehicle_number'] ??
-          data['deliveryCycleNo'] ??
-          data['delivery_cycle_no'] ??
-          data['vehiclePlate'] ??
-          data['vehicle_plate'] ??
-          data['licensePlate'] ??
-          data['license_plate'] ??
-          data['plateNumber'] ??
-          data['plate_number'] ??
-          (driverMap != null
-              ? (driverMap['vehicleNo'] ??
-                  driverMap['vehicle_no'] ??
-                  driverMap['plateNumber'] ??
-                  driverMap['plate_number'] ??
-                  driverMap['licensePlate'] ??
-                  driverMap['license_plate'] ??
-                  driverMap['plate'] ??
-                  driverMap['vehicleNumber'] ??
-                  driverMap['vehicleType'] ??
-                  driverMap['vehicle'])
-              : null),
-    );
-    if (vehicleCandidate != null && vehicleCandidate.isNotEmpty) {
-      item.riderVehicleNumber = vehicleCandidate;
-    }
-
-    // Driver live coordinates & heading from WebSocket / Lalamove
-    final rawDriverLat = data['driverLat'] ??
-        data['driverLatitude'] ??
-        data['riderLat'] ??
-        data['riderLatitude'];
-    final rawDriverLon = data['driverLon'] ??
-        data['driverLng'] ??
-        data['driverLongitude'] ??
-        data['riderLon'] ??
-        data['riderLng'] ??
-        data['riderLongitude'];
-    final parsedDLat = _parseSafeDouble(rawDriverLat);
-    final parsedDLon = _parseSafeDouble(rawDriverLon);
-
-    if (parsedDLat != null && parsedDLon != null && parsedDLat != 0 && parsedDLon != 0) {
-      item.riderLocation = LatLng(parsedDLat, parsedDLon);
-    } else if (data['driverLocation'] is Map) {
-      final loc = data['driverLocation'] as Map;
-      final lat = _parseSafeDouble(loc['lat'] ?? loc['latitude']);
-      final lon = _parseSafeDouble(loc['lng'] ?? loc['lon'] ?? loc['longitude']);
-      if (lat != null && lon != null && lat != 0 && lon != 0) {
-        item.riderLocation = LatLng(lat, lon);
+    if (isDriverCancelledOrSearching) {
+      item.riderName = null;
+      item.riderPhone = null;
+      item.riderProfileUrl = null;
+      item.riderVehicleNumber = null;
+      item.riderLocation = null;
+      item.riderHeading = null;
+      item.isRiderNear = false;
+      item.riderRemainingMins = null;
+      item.riderRemainingKm = null;
+    } else {
+      final riderNameCandidate = _parseSafeString(
+        data['riderName'] ??
+            data['rider_name'] ??
+            data['driverName'] ??
+            data['driver_name'] ??
+            data['deliveryRiderName'] ??
+            data['delivery_rider_name'] ??
+            (driverMap != null
+                ? (driverMap['name'] ??
+                    driverMap['driverName'] ??
+                    driverMap['fullName'] ??
+                    driverMap['driver_name'])
+                : null),
+      );
+      if (riderNameCandidate != null && riderNameCandidate.isNotEmpty) {
+        item.riderName = riderNameCandidate;
       }
-    } else if (data['riderLocation'] is Map) {
-      final loc = data['riderLocation'] as Map;
-      final lat = _parseSafeDouble(loc['lat'] ?? loc['latitude']);
-      final lon = _parseSafeDouble(loc['lng'] ?? loc['lon'] ?? loc['longitude']);
-      if (lat != null && lon != null && lat != 0 && lon != 0) {
-        item.riderLocation = LatLng(lat, lon);
-      }
-    }
 
-    final rawHeading = data['driverHeading'] ?? data['riderHeading'] ?? data['heading'];
-    final parsedHeading = _parseSafeDouble(rawHeading);
-    if (parsedHeading != null) {
-      item.riderHeading = parsedHeading;
-    }
-    if (data['isRiderNear'] == true || data['isNear'] == true) {
-      item.isRiderNear = true;
-    }
-    if (data['remainingMins'] != null) {
-      item.riderRemainingMins = (data['remainingMins'] as num).toInt();
-    } else if (data['riderRemainingMins'] != null) {
-      item.riderRemainingMins = (data['riderRemainingMins'] as num).toInt();
-    }
-    if (data['remainingKm'] != null) {
-      item.riderRemainingKm = (data['remainingKm'] as num).toDouble();
-    } else if (data['riderRemainingKm'] != null) {
-      item.riderRemainingKm = (data['riderRemainingKm'] as num).toDouble();
+      final phoneCandidate = data['riderPhone'] ??
+          data['rider_phone'] ??
+          data['driverPhone'] ??
+          data['driver_phone'] ??
+          data['driverMobile'] ??
+          data['deliveryPhoneNo'] ??
+          data['delivery_phone_no'] ??
+          (driverMap != null
+              ? (driverMap['phone'] ??
+                  driverMap['contactNumber'] ??
+                  driverMap['mobile'] ??
+                  driverMap['phoneNumber'] ??
+                  driverMap['phone_number'] ??
+                  driverMap['contact'])
+              : null);
+      if (phoneCandidate != null) {
+        item.riderPhone = _parseSafeString(phoneCandidate);
+      }
+
+      final profileCandidate = _parseSafeString(
+        data['riderProfileUrl'] ??
+            data['rider_profile_url'] ??
+            data['driverProfileUrl'] ??
+            data['driver_profile_url'] ??
+            data['driverPhoto'] ??
+            data['driver_photo'] ??
+            data['driverAvatar'] ??
+            data['driver_avatar'] ??
+            data['riderPhoto'] ??
+            data['rider_photo'] ??
+            (driverMap != null
+                ? (driverMap['profileUrl'] ??
+                    driverMap['photo'] ??
+                    driverMap['avatar'] ??
+                    driverMap['picture'] ??
+                    driverMap['image'] ??
+                    driverMap['imageUrl'])
+                : null),
+      );
+      if (profileCandidate != null && profileCandidate.isNotEmpty) {
+        item.riderProfileUrl = profileCandidate;
+      }
+
+      final vehicleCandidate = _parseSafeString(
+        data['riderVehicleNumber'] ??
+            data['rider_vehicle_number'] ??
+            data['driverVehicleNumber'] ??
+            data['driver_vehicle_number'] ??
+            data['deliveryCycleNo'] ??
+            data['delivery_cycle_no'] ??
+            data['vehiclePlate'] ??
+            data['vehicle_plate'] ??
+            data['licensePlate'] ??
+            data['license_plate'] ??
+            data['plateNumber'] ??
+            data['plate_number'] ??
+            (driverMap != null
+                ? (driverMap['vehicleNo'] ??
+                    driverMap['vehicle_no'] ??
+                    driverMap['plateNumber'] ??
+                    driverMap['plate_number'] ??
+                    driverMap['licensePlate'] ??
+                    driverMap['license_plate'] ??
+                    driverMap['plate'] ??
+                    driverMap['vehicleNumber'] ??
+                    driverMap['vehicleType'] ??
+                    driverMap['vehicle'])
+                : null),
+      );
+      if (vehicleCandidate != null && vehicleCandidate.isNotEmpty) {
+        item.riderVehicleNumber = vehicleCandidate;
+      }
+
+      // Driver live coordinates & heading from WebSocket / Lalamove
+      final rawDriverLat = data['driverLat'] ??
+          data['driverLatitude'] ??
+          data['riderLat'] ??
+          data['riderLatitude'];
+      final rawDriverLon = data['driverLon'] ??
+          data['driverLng'] ??
+          data['driverLongitude'] ??
+          data['riderLon'] ??
+          data['riderLng'] ??
+          data['riderLongitude'];
+      final parsedDLat = _parseSafeDouble(rawDriverLat);
+      final parsedDLon = _parseSafeDouble(rawDriverLon);
+
+      if (parsedDLat != null && parsedDLon != null && parsedDLat != 0 && parsedDLon != 0) {
+        item.riderLocation = LatLng(parsedDLat, parsedDLon);
+      } else if (data['driverLocation'] is Map) {
+        final loc = data['driverLocation'] as Map;
+        final lat = _parseSafeDouble(loc['lat'] ?? loc['latitude']);
+        final lon = _parseSafeDouble(loc['lng'] ?? loc['lon'] ?? loc['longitude']);
+        if (lat != null && lon != null && lat != 0 && lon != 0) {
+          item.riderLocation = LatLng(lat, lon);
+        }
+      } else if (data['riderLocation'] is Map) {
+        final loc = data['riderLocation'] as Map;
+        final lat = _parseSafeDouble(loc['lat'] ?? loc['latitude']);
+        final lon = _parseSafeDouble(loc['lng'] ?? loc['lon'] ?? loc['longitude']);
+        if (lat != null && lon != null && lat != 0 && lon != 0) {
+          item.riderLocation = LatLng(lat, lon);
+        }
+      }
+
+      final rawHeading = data['driverHeading'] ?? data['riderHeading'] ?? data['heading'];
+      final parsedHeading = _parseSafeDouble(rawHeading);
+      if (parsedHeading != null) {
+        item.riderHeading = parsedHeading;
+      }
+      if (data['isRiderNear'] == true || data['isNear'] == true) {
+        item.isRiderNear = true;
+      }
+      if (data['remainingMins'] != null) {
+        item.riderRemainingMins = (data['remainingMins'] as num).toInt();
+      } else if (data['riderRemainingMins'] != null) {
+        item.riderRemainingMins = (data['riderRemainingMins'] as num).toInt();
+      }
+      if (data['remainingKm'] != null) {
+        item.riderRemainingKm = (data['remainingKm'] as num).toDouble();
+      } else if (data['riderRemainingKm'] != null) {
+        item.riderRemainingKm = (data['riderRemainingKm'] as num).toDouble();
+      }
     }
     if (data['routeDurationMins'] != null) {
       item.routeDurationMins = (data['routeDurationMins'] as num).toInt();
@@ -1668,11 +1715,16 @@ class ActiveOrderState extends ChangeNotifier {
       item.storeName = parsedShopNameEn;
     }
 
-    final parsedVerified = (data['isVerified'] as bool?) ??
-        (data['isVerifiedShop'] as bool?) ??
-        (data['shop'] is Map ? (data['shop'] as Map)['isVerified'] as bool? : null);
-    if (parsedVerified != null) {
-      item.isVerified = parsedVerified;
+    final rawVerified = data['isVerified'] ??
+        data['isVerifiedShop'] ??
+        (data['shop'] is Map ? (data['shop'] as Map)['isVerified'] : null);
+    final parsedVerified = rawVerified is bool
+        ? rawVerified
+        : (rawVerified == 1 ? true : null);
+    if (parsedVerified == true) {
+      item.isVerified = true;
+    } else if (parsedVerified == false && !item.isLalamoveDelivery) {
+      item.isVerified = false;
     }
     if (pChannel?.toUpperCase() == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
@@ -2088,7 +2140,7 @@ class ActiveOrderState extends ChangeNotifier {
     required List<LatLng> points,
     required double distanceKm,
     required int durationMins,
-    required double fee,
+    double? fee,
     String? orderId,
   }) {
     final targetId = orderId ?? this.orderId;
@@ -2100,7 +2152,9 @@ class ActiveOrderState extends ChangeNotifier {
     item.routePoints = points;
     item.routeDistanceKm = distanceKm;
     item.routeDurationMins = durationMins;
-    item.deliveryFee = fee;
+    if (fee != null && fee > 0) {
+      item.deliveryFee = fee;
+    }
 
     notifyListeners();
   }
@@ -2384,7 +2438,10 @@ class ActiveOrderState extends ChangeNotifier {
   }
 
   void _applyOrderHistorySnapshot(ActiveOrderItem item, OrderHistoryDto o) {
-    item.isVerified = o.isVerified;
+    // Never downgrade a verified / Lalamove order back to false from a partial history snapshot
+    if (o.isVerified) {
+      item.isVerified = true;
+    }
     if (o.paymentChannel == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
     } else if (o.isVerified) {

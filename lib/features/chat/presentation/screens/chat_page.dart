@@ -17,7 +17,10 @@ import 'package:mytogetherapp/core/network/websocket_service.dart';
 import 'package:mytogetherapp/core/presentation/widgets/custom_loading_indicator.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/utils/time_formatter.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:mytogetherapp/features/chat/data/models/chat_model.dart';
+import 'package:mytogetherapp/features/chat/data/models/chat_translation_model.dart';
+import 'package:mytogetherapp/features/chat/presentation/widgets/chat_translation_popover.dart';
 import 'package:mytogetherapp/features/chat/data/models/chat_window.dart';
 import 'package:mytogetherapp/features/chat/data/services/chat_service.dart';
 import 'package:mytogetherapp/features/chat/data/services/chat_unread_controller.dart';
@@ -86,6 +89,31 @@ class _ChatPageState extends State<ChatPage>
   Timer? _chatWindowTimer;
   Timer? _countdownTicker;
   DateTime? _chatClosesAt;
+
+  /// Cache translated results by message ID or content to avoid re-fetching
+  final Map<String, ChatTranslationResult> _translationCache = {};
+
+  void _openTranslationModal(ChatMessage message) {
+    final content = message.content?.trim() ?? '';
+    if (content.isEmpty) return;
+
+    final cacheKey = message.id.isNotEmpty
+        ? message.id
+        : content;
+
+    ChatTranslationPopover.show(
+      context,
+      text: content,
+      initialResult: _translationCache[cacheKey],
+      onTranslate: (text) async {
+        final res = await ChatService.instance.translateMessage(text);
+        if (res != null) {
+          _translationCache[cacheKey] = res;
+        }
+        return res;
+      },
+    );
+  }
 
   @override
   void initState() {
@@ -759,6 +787,31 @@ class _ChatPageState extends State<ChatPage>
                   );
                 },
               ),
+            if ((message.kind == ChatMessageKind.text ||
+                    message.kind == ChatMessageKind.system) &&
+                (message.content?.trim().isNotEmpty ?? false))
+              ListTile(
+                leading: const Icon(Icons.translate_rounded, color: AppColors.primary),
+                title: Text(
+                  'Translate (ဘာသာပြန် / แปลภาษา)',
+                  style: GoogleFonts.poppins(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF1E293B),
+                  ),
+                ),
+                subtitle: Text(
+                  '3 Languages: Myanmar 🇲🇲 • Thai 🇹🇭 • English 🇬🇧',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: const Color(0xFF64748B),
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openTranslationModal(message);
+                },
+              ),
             for (var url in urls)
               ListTile(
                 leading: const Icon(Icons.open_in_browser_rounded),
@@ -1274,6 +1327,9 @@ class _ChatPageState extends State<ChatPage>
     if (isSystem) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       return GestureDetector(
+        onTap: (!message.isDeleted && (message.content?.trim().isNotEmpty ?? false))
+            ? () => _openTranslationModal(message)
+            : null,
         onLongPress: () => _showMessageActions(message),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
@@ -1479,6 +1535,33 @@ class _ChatPageState extends State<ChatPage>
                         color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
                       ),
                     ),
+                    if ((message.content?.trim().isNotEmpty ?? false) && !message.isDeleted) ...[
+                      const SizedBox(height: 4),
+                      InkWell(
+                        onTap: () => _openTranslationModal(message),
+                        borderRadius: BorderRadius.circular(4),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.g_translate_rounded,
+                                size: 13,
+                                color: AppColors.primary,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                'Translate (ဘာသာပြန်)',
+                                style: ChatUiTokens.meta(
+                                  color: AppColors.primary,
+                                ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1489,6 +1572,9 @@ class _ChatPageState extends State<ChatPage>
     }
 
     return GestureDetector(
+      onTap: (!message.isDeleted && (message.content?.trim().isNotEmpty ?? false))
+          ? () => _openTranslationModal(message)
+          : null,
       onLongPress: () => _showMessageActions(message),
       child: Column(
         crossAxisAlignment: isMine
@@ -1660,6 +1746,33 @@ class _ChatPageState extends State<ChatPage>
                       : timeLabel,
                   style: ChatUiTokens.meta(),
                 ),
+                if ((message.content?.trim().isNotEmpty ?? false) && !message.isDeleted) ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () => _openTranslationModal(message),
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.g_translate_rounded,
+                            size: 13,
+                            color: AppColors.primary,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            'Translate',
+                            style: ChatUiTokens.meta(
+                              color: AppColors.primary,
+                            ).copyWith(fontSize: 10, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (isMine) ...[
                   const SizedBox(width: 4),
                   Icon(

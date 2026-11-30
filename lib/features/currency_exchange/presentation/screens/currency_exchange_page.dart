@@ -245,6 +245,26 @@ class _CurrencyExchangePageState extends State<CurrencyExchangePage>
     return to.midRate > 0 ? amount * (from.midRate / to.midRate) : 0.0;
   }
 
+  /// Calculates the required send amount in [from] currency to receive [receiveAmount] in [to] currency.
+  /// Exactly inverts [_convertAmount(sendAmount, from, to)]:
+  /// - MMK -> Foreign: send = receive * to.sell
+  /// - Foreign -> MMK: send = receive / from.buy
+  /// - Foreign -> Foreign: send = receive * (to.midRate / from.midRate)
+  double _convertInverse(
+    double receiveAmount,
+    CurrencyRateModel from,
+    CurrencyRateModel to,
+  ) {
+    if (from.currency == to.currency) return receiveAmount;
+    if (from.currency == 'MMK') {
+      return receiveAmount * to.sell;
+    }
+    if (to.currency == 'MMK') {
+      return from.buy > 0 ? receiveAmount / from.buy : 0.0;
+    }
+    return from.midRate > 0 ? receiveAmount * (to.midRate / from.midRate) : 0.0;
+  }
+
   void _recalculateSendToReceive() {
     _lastEditedSend = true;
     final to = _toCurrency;
@@ -267,7 +287,7 @@ class _CurrencyExchangePageState extends State<CurrencyExchangePage>
       _sendController.text = '';
       return;
     }
-    final sendAmount = _convertAmount(receiveAmount, to, _fromCurrency);
+    final sendAmount = _convertInverse(receiveAmount, _fromCurrency, to);
     _sendController.text = _amountFormat.format(sendAmount);
   }
 
@@ -293,10 +313,16 @@ class _CurrencyExchangePageState extends State<CurrencyExchangePage>
       _fromCurrency = currentTo;
       _toCurrency = temp;
 
-      if (_sendController.text.trim().isNotEmpty) {
-        _recalculateSendToReceive();
-      } else if (_receiveController.text.trim().isNotEmpty) {
-        _recalculateReceiveToSend();
+      final oldSendText = _sendController.text.trim();
+      final oldReceiveText = _receiveController.text.trim();
+      if (oldSendText.isNotEmpty || oldReceiveText.isNotEmpty) {
+        _sendController.text = oldReceiveText;
+        _receiveController.text = oldSendText;
+        if (_sendController.text.trim().isNotEmpty) {
+          _recalculateSendToReceive();
+        } else if (_receiveController.text.trim().isNotEmpty) {
+          _recalculateReceiveToSend();
+        }
       }
     });
     _generateChartData();
@@ -1294,19 +1320,61 @@ class _CurrencyExchangePageState extends State<CurrencyExchangePage>
 
     // Format the rate headline clearly for the active pair:
     late final String rateHeadline;
-    CurrencyRateModel? thbRate;
     if (_fromCurrency.currency == 'MMK' && to.currency != 'MMK') {
       rateHeadline =
           '1 ${to.currency} = ${_formatRate(to.sell)} MMK  |  ${_timestamp.isNotEmpty ? _timestamp : _l("Live", "ယခုပေါက်စျေး", "สด")}';
-      if (to.currency == 'THB') thbRate = to;
     } else if (to.currency == 'MMK' && _fromCurrency.currency != 'MMK') {
       rateHeadline =
           '1 ${_fromCurrency.currency} = ${_formatRate(_fromCurrency.buy)} MMK  |  ${_timestamp.isNotEmpty ? _timestamp : _l("Live", "ယခုပေါက်စျေး", "สด")}';
-      if (_fromCurrency.currency == 'THB') thbRate = _fromCurrency;
     } else {
       final cross = _convertAmount(1.0, _fromCurrency, to);
       rateHeadline =
           '1 ${_fromCurrency.currency} = ${_formatRate(cross)} ${to.currency}  |  ${_timestamp.isNotEmpty ? _timestamp : _l("Live", "ယခုပေါက်စျေး", "สด")}';
+    }
+
+    // Dynamic estimate aligned with active conversion formula
+    String? estimateBadgeText;
+    VoidCallback? onEstimateTap;
+
+    if (_fromCurrency.currency == 'MMK' && to.currency != 'MMK') {
+      if (to.sell > 0) {
+        final estForeign = _convertAmount(100000, _fromCurrency, to);
+        estimateBadgeText =
+            '🇲🇲 100,000 MMK  ≈  ${to.flagEmoji} ${_amountFormat.format(estForeign)} ${to.currency}';
+        onEstimateTap = () {
+          HapticFeedback.selectionClick();
+          _sendController.text = '100,000';
+          _recalculateSendToReceive();
+        };
+      }
+    } else if (to.currency == 'MMK' && _fromCurrency.currency != 'MMK') {
+      if (_fromCurrency.buy > 0) {
+        final estForeign = _convertInverse(100000, _fromCurrency, to);
+        estimateBadgeText =
+            '🇲🇲 100,000 MMK  ≈  ${_fromCurrency.flagEmoji} ${_amountFormat.format(estForeign)} ${_fromCurrency.currency}';
+        onEstimateTap = () {
+          HapticFeedback.selectionClick();
+          _sendController.text = _amountFormat.format(estForeign);
+          _recalculateSendToReceive();
+        };
+      }
+    } else if (_fromCurrency.currency != 'MMK' &&
+        to.currency != 'MMK' &&
+        _fromCurrency.currency != to.currency) {
+      final baseAmount =
+          (_fromCurrency.currency == 'THB' || _fromCurrency.currency == 'JPY')
+              ? 1000.0
+              : 100.0;
+      final estCross = _convertAmount(baseAmount, _fromCurrency, to);
+      if (estCross > 0) {
+        estimateBadgeText =
+            '${_fromCurrency.flagEmoji} ${_amountFormat.format(baseAmount)} ${_fromCurrency.currency}  ≈  ${to.flagEmoji} ${_amountFormat.format(estCross)} ${to.currency}';
+        onEstimateTap = () {
+          HapticFeedback.selectionClick();
+          _sendController.text = _amountFormat.format(baseAmount);
+          _recalculateSendToReceive();
+        };
+      }
     }
 
     return Column(
@@ -1454,29 +1522,33 @@ class _CurrencyExchangePageState extends State<CurrencyExchangePage>
                   color: _textMuted,
                 ),
               ),
-              if (thbRate != null && thbRate.sell > 0) ...[
+              if (estimateBadgeText != null) ...[
                 const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _sendCardBg,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '🇲🇲 100,000 MMK  ≈  🇹🇭 ${_amountFormat.format(100000 / thbRate.sell)} THB',
-                        style: AppFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primary,
+                GestureDetector(
+                  onTap: onEstimateTap,
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _sendCardBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          estimateBadgeText,
+                          style: AppFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],

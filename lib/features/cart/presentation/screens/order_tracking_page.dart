@@ -406,13 +406,15 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
                   widget.restaurant?.isVerified ??
                   widget.store.isVerified;
               if (isVerified) {
-                _navigateToOrderStatus(autoShowPaymentSheet: true);
+                _navigateToOrderStatus(autoShowPaymentSheet: !state.isCodPayment);
               } else {
                 _navigateToPayment();
               }
             }
           });
-        } else if (ActiveOrderState.isCookingTransitionStatus(upperStatus)) {
+        } else if (ActiveOrderState.isCookingTransitionStatus(upperStatus) ||
+            upperStatus == 'ON_THE_WAY' ||
+            upperStatus == 'DELIVERING') {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _navigateToOrderStatus();
           });
@@ -489,7 +491,8 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
 
   Future<void> _fetchLalamoveQuotationIfNeeded() async {
     final state = ActiveOrderState.instance;
-    if (state.isFreeDelivery || state.isPickupFulfillment) return;
+    final isVerifiedShop = state.isVerified || (widget.restaurant?.isVerified ?? false);
+    if (!isVerifiedShop || state.isFreeDelivery || state.isPickupFulfillment) return;
     if ((_deliveryFee != null && _deliveryFee! > 0) ||
         (state.deliveryFee != null && state.deliveryFee! > 0)) {
       return;
@@ -516,7 +519,8 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
       final data = body is Map && body['data'] is Map
           ? Map<String, dynamic>.from(body['data'] as Map)
           : (body is Map ? Map<String, dynamic>.from(body) : null);
-      final fee = (data?['originalFee'] as num?)?.toDouble() ??
+      final fee = (data?['deliveryFee'] as num?)?.toDouble() ??
+          (data?['originalFee'] as num?)?.toDouble() ??
           (data?['fee'] as num?)?.toDouble();
       if (fee != null && fee > 0 && mounted) {
         setState(() {
@@ -568,8 +572,7 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
     final shouldNavigate = (forceNavigation ||
             advancedFromAwaitingShop ||
             advancedToCooking) &&
-        status != 0 &&
-        status != 3;
+        status != 0;
 
     if (!shouldNavigate) return;
 
@@ -581,11 +584,11 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
             widget.restaurant?.isVerified ??
             widget.store.isVerified;
         if (isVerified) {
-          _navigateToOrderStatus(autoShowPaymentSheet: true);
+          _navigateToOrderStatus(autoShowPaymentSheet: !state.isCodPayment);
         } else if (!AwaitingPaymentPage.isCurrentlyVisible) {
           _navigateToPayment();
         }
-      } else if (status == 2) {
+      } else if (status == 2 || status == 3) {
         if (!OrderStatusPage.isCurrentlyVisible) {
           _navigateToOrderStatus();
         }
@@ -1258,8 +1261,9 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
     setState(() => _isRouting = true);
 
     try {
+      // Route in actual delivery direction: shop (dest) -> customer (start)
       final url =
-          'https://router.project-osrm.org/route/v1/driving/${start.longitude},${start.latitude};${dest.longitude},${dest.latitude}?geometries=geojson';
+          'https://router.project-osrm.org/route/v1/driving/${dest.longitude},${dest.latitude};${start.longitude},${start.latitude}?geometries=geojson';
       final response = await _dio
           .get(url)
           .timeout(const Duration(seconds: 5)); // Reduced from 10s
@@ -1279,17 +1283,20 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
         final km = distanceM / 1000;
         final mins = (durationS / 60).ceil();
 
-        // Prefer backend delivery fee from WebSocket / quotation if available; otherwise estimate
+        // Prefer backend delivery fee from WebSocket / quotation if available;
+        // only estimate an upfront fixed fee for Verified Shops.
+        final isVerifiedShop = ActiveOrderState.instance.isVerified ||
+            (widget.restaurant?.isVerified ?? widget.store.isVerified);
         final backendFee = ActiveOrderState.instance.deliveryFee ?? widget.deliveryFee ?? _deliveryFee;
-        final fee = (backendFee != null && backendFee > 0 && backendFee < 1000)
+        final double? fee = (backendFee != null && backendFee > 0 && backendFee < 1000)
             ? backendFee
-            : (DeliveryFeeEstimate.midFee(km) + 10);
+            : (isVerifiedShop ? (DeliveryFeeEstimate.midFee(km) + 10) : null);
 
         if (mounted) {
-          final polyPoints = [start, ...points, dest];
+          final polyPoints = [dest, ...points, start];
           setState(() {
             _routePoints = polyPoints;
-            _deliveryFee = fee;
+            if (fee != null) _deliveryFee = fee;
             _isRouting = false;
             if (ActiveOrderState.instance.userLocation == null) {
               _currentLocation = start;
@@ -1318,23 +1325,26 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
       if (mounted) {
         final fallbackPoints = [start, dest];
         final distanceM = Geolocator.distanceBetween(
-          start.latitude,
-          start.longitude,
           dest.latitude,
           dest.longitude,
+          start.latitude,
+          start.longitude,
         );
-        final km = distanceM / 1000;
+        // Apply 1.4x urban routing detour factor (mirrors backend ROUTING_DETOUR_FACTOR)
+        final km = (distanceM / 1000) * 1.4;
         final mins = (km * 2).ceil(); // Rough estimate: 2 mins per km
 
-        // Use backend fee or estimate
+        // Use backend fee or estimate (Verified shops only)
+        final isVerifiedShop = ActiveOrderState.instance.isVerified ||
+            (widget.restaurant?.isVerified ?? widget.store.isVerified);
         final backendFee = ActiveOrderState.instance.deliveryFee ?? widget.deliveryFee ?? _deliveryFee;
-        final fee = (backendFee != null && backendFee > 0)
+        final double? fee = (backendFee != null && backendFee > 0)
             ? backendFee
-            : (DeliveryFeeEstimate.midFee(km) + 10);
+            : (isVerifiedShop ? (DeliveryFeeEstimate.midFee(km) + 10) : null);
 
         setState(() {
           _routePoints = fallbackPoints;
-          _deliveryFee = fee;
+          if (fee != null) _deliveryFee = fee;
           _isRouting = false;
           if (ActiveOrderState.instance.userLocation == null) {
             _currentLocation = start;
@@ -2115,8 +2125,14 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
         (state.displayDeliveryFee?.toUpperCase() == 'FREE')) {
       return 0.0;
     }
+    final isVerifiedShop = state.isVerified ||
+        (widget.restaurant?.isVerified ?? widget.store.isVerified);
     final fee = _deliveryFee ?? widget.deliveryFee ?? state.deliveryFee;
     if (fee != null && fee > 0) return fee;
+
+    if (!isVerifiedShop) {
+      return 0.0;
+    }
 
     final km = state.routeDistanceKm ?? 0.0;
     if (km > 0.0) {
@@ -2131,8 +2147,16 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
         (state.displayDeliveryFee?.toUpperCase() == 'FREE')) {
       return 'FREE';
     }
+    final isVerifiedShop = state.isVerified ||
+        (widget.restaurant?.isVerified ?? widget.store.isVerified);
     final fee = _effectiveDeliveryFee;
     if (fee <= 0) {
+      if (!isVerifiedShop && !state.isPickupFulfillment) {
+        final km = state.routeDistanceKm ?? 0.0;
+        if (km > 0.0) {
+          return DeliveryFeeEstimate.rangeLabel(km);
+        }
+      }
       if (state.displayDeliveryFee != null &&
           state.displayDeliveryFee!.isNotEmpty &&
           !state.displayDeliveryFee!.contains('-')) {

@@ -136,6 +136,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   LatLng? _animatedBikeLocation;
   double _bikeHeading = 0.0;
   Timer? _riderAnimTimer;
+  Timer? _sandboxRouteGlideTimer;
+  Timer? _liveGpsFallbackTimer;
+  DateTime? _lastLiveWsAt;
+  DateTime? _lastOffRouteFetchAt;
+  bool _isFetchingLiveRiderRoute = false;
+  List<LatLng>? _liveRiderRouteOverride;
+  double _sandboxRouteProgress = 0.25;
   Timer? _deliveryCountdownTimer;
   bool _isFetchingRoute = false;
   final DraggableScrollableController _sheetController =
@@ -313,9 +320,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     // Initial animation position based on starting status
     _animateToStatus(_currentStatus);
 
-    // Initialize WebView if already on the way
+    // Initialize WebView ONLY for unverified non-Lalamove external tracking URLs (e.g. Grab/Bolt).
+    // Lalamove / verified orders always render the native GoogleMap live tracking UI.
     final state = ActiveOrderState.instance;
     if (_currentStatus == 3 &&
+        !_useNativeLiveMap &&
         state.deliveryTrackingUrl != null &&
         state.deliveryTrackingUrl!.isNotEmpty) {
       _initWebView(state.deliveryTrackingUrl!);
@@ -327,6 +336,18 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     _deliveryCountdownTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && _currentStatus == 3) {
         setState(() {});
+      }
+    });
+
+    // Zero-cost fallback GPS sync: when ON_THE_WAY for a Lalamove order, if WebSocket
+    // hasn't delivered a tick in >12s (e.g. cellular drop), poll our own backend endpoint
+    // which reads Lalamove's free Partner API so live rider movement never stalls.
+    _liveGpsFallbackTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!mounted || _currentStatus != 3 || !_isLalamoveOrder) return;
+      final lastWs = _lastLiveWsAt;
+      if (lastWs == null ||
+          DateTime.now().difference(lastWs) >= const Duration(seconds: 12)) {
+        _reconcileWithBackend();
       }
     });
 
@@ -349,6 +370,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
     _orderSubscription = WebSocketService().orderUpdates.listen((update) {
       if (mounted) {
+        _lastLiveWsAt = DateTime.now();
         final state = ActiveOrderState.instance;
         setState(() {
           // Map ActiveOrderState orderStatus (0-4) to local _currentStatus (1-4)
@@ -356,17 +378,20 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           _backendStatus = state.backendStatus;
 
           if (_currentStatus >= 3) {
-            if (state.riderLocation != null) {
-              _animateRiderTo(state.riderLocation!, state.riderHeading);
-            } else {
-              _updateMarkers();
-            }
+            _syncRealRiderLocation();
+            _updateMarkers();
           } else {
+            _riderAnimTimer?.cancel();
+            _riderAnimTimer = null;
+            _sandboxRouteGlideTimer?.cancel();
+            _sandboxRouteGlideTimer = null;
+            _animatedBikeLocation = null;
             _updateMarkers();
           }
 
-          // Trigger WebView init if status is 3 and we have a new URL
+          // Trigger WebView init ONLY for unverified non-Lalamove external tracking URLs
           if (_currentStatus == 3 &&
+              !_useNativeLiveMap &&
               state.deliveryTrackingUrl != null &&
               state.deliveryTrackingUrl!.isNotEmpty &&
               state.deliveryTrackingUrl != _lastInitedUrl) {
@@ -517,6 +542,15 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     _checkRiderNearAlert();
 
     await _fetchRouteIfNeeded();
+    if (_currentStatus >= 3) {
+      _syncRealRiderLocation();
+    } else {
+      _riderAnimTimer?.cancel();
+      _riderAnimTimer = null;
+      _sandboxRouteGlideTimer?.cancel();
+      _sandboxRouteGlideTimer = null;
+      _animatedBikeLocation = null;
+    }
     _updateMarkers();
     _fitBounds();
 
@@ -550,6 +584,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   void dispose() {
     OrderStatusPage.isCurrentlyVisible = false;
     _riderAnimTimer?.cancel();
+    _sandboxRouteGlideTimer?.cancel();
+    _liveGpsFallbackTimer?.cancel();
     _deliveryCountdownTimer?.cancel();
     _mapController?.dispose();
     _sheetController.dispose();
@@ -628,8 +664,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
   Future<BitmapDescriptor> _createBikeMarker() async {
     try {
-      final byteData = await rootBundle.load('assets/images/delivery_bike.png');
-      const double logicalSize = 46.0;
+      final byteData = await rootBundle.load('assets/images/delivery_bike_top.png');
+      const double logicalSize = 48.0;
       const double pixelRatio = 2.5;
       final int pixelSize = (logicalSize * pixelRatio).round();
 
@@ -644,16 +680,16 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       final canvas = Canvas(recorder);
       canvas.scale(pixelRatio, pixelRatio);
 
-      // Soft ground shadow for realistic vehicle look on Google Map
+      // Soft centered drop shadow under the top-down vehicle for realistic depth on Google Map
       canvas.drawOval(
         Rect.fromCenter(
-          center: const Offset(logicalSize / 2, logicalSize * 0.82),
-          width: logicalSize * 0.68,
-          height: logicalSize * 0.20,
+          center: const Offset(logicalSize / 2, logicalSize / 2 + 2.0),
+          width: logicalSize * 0.56,
+          height: logicalSize * 0.78,
         ),
         Paint()
           ..color = Colors.black.withValues(alpha: 0.22)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0),
       );
 
       final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
@@ -1143,14 +1179,18 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         state.routeDistanceKm = km;
       }
       _updateMarkers();
+      if (_currentStatus >= 3) {
+        _syncRealRiderLocation();
+      }
       return;
     }
 
     _isFetchingRoute = true;
     try {
+      // Zero-cost OpenStreetMap OSRM full road geometry ($0.00 billing)
       final url =
-          'https://router.project-osrm.org/route/v1/driving/${shopPos.longitude},${shopPos.latitude};${userPos.longitude},${userPos.latitude}?geometries=geojson';
-      final response = await ApiClient().dio.get(url).timeout(const Duration(seconds: 4));
+          'https://router.project-osrm.org/route/v1/driving/${shopPos.longitude},${shopPos.latitude};${userPos.longitude},${userPos.latitude}?geometries=geojson&overview=full';
+      final response = await ApiClient().dio.get(url).timeout(const Duration(seconds: 5));
       if (response.statusCode == 200 &&
           response.data != null &&
           response.data['routes'] != null &&
@@ -1225,7 +1265,230 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     }
   }
 
-  void _animateRiderTo(LatLng target, double? newHeading) {
+  bool _isValidThailandGps(LatLng? pos) {
+    if (pos == null) return false;
+    return pos.latitude >= 5.5 &&
+        pos.latitude <= 20.5 &&
+        pos.longitude >= 97.0 &&
+        pos.longitude <= 106.5;
+  }
+
+  double _computeBearing(LatLng from, LatLng to) {
+    final dLon = (to.longitude - from.longitude) * (math.pi / 180.0);
+    final lat1 = from.latitude * (math.pi / 180.0);
+    final lat2 = to.latitude * (math.pi / 180.0);
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    final radians = math.atan2(y, x);
+    return ((radians * 180.0 / math.pi) + 360.0) % 360.0;
+  }
+
+  double _lerpBearing(double start, double end, double t) {
+    final diff = ((end - start + 540.0) % 360.0) - 180.0;
+    return (start + diff * t + 360.0) % 360.0;
+  }
+
+  /// Zero-cost OSRM road re-routing ($0.00) when real Lalamove GPS shows the rider
+  /// took a different street/shortcut (>180m off the initial Shop->Customer route).
+  /// Throttled to at most once every 25 seconds.
+  Future<void> _fetchLiveRiderToCustomerRoute(
+    LatLng riderPos,
+    LatLng userPos,
+  ) async {
+    if (_isFetchingLiveRiderRoute) return;
+    final now = DateTime.now();
+    if (_lastOffRouteFetchAt != null &&
+        now.difference(_lastOffRouteFetchAt!) < const Duration(seconds: 25)) {
+      return;
+    }
+    _isFetchingLiveRiderRoute = true;
+    _lastOffRouteFetchAt = now;
+    try {
+      final url =
+          'https://router.project-osrm.org/route/v1/driving/${riderPos.longitude},${riderPos.latitude};${userPos.longitude},${userPos.latitude}?geometries=geojson&overview=full';
+      final response =
+          await ApiClient().dio.get(url).timeout(const Duration(seconds: 5));
+      if (response.statusCode == 200 &&
+          response.data != null &&
+          response.data['routes'] != null &&
+          (response.data['routes'] as List).isNotEmpty) {
+        final route = response.data['routes'][0];
+        final List coords = route['geometry']['coordinates'];
+        final double distanceM = (route['distance'] as num).toDouble();
+        final double durationS = (route['duration'] as num).toDouble();
+        final List<LatLng> pts = coords
+            .map<LatLng>(
+              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
+            )
+            .toList();
+        if (pts.isNotEmpty && mounted) {
+          final livePoly = [riderPos, ...pts, userPos];
+          final state = ActiveOrderState.instance;
+          final km = distanceM / 1000.0;
+          final mins = (durationS / 60.0).ceil().clamp(1, 45);
+          state.routeDistanceKm = km;
+          state.routeDurationMins = mins;
+          _liveRiderRouteOverride = livePoly;
+          _updateMarkers();
+        }
+      }
+    } catch (e) {
+      debugPrint('OrderStatusPage: OSRM live reroute ignored: $e');
+    } finally {
+      _isFetchingLiveRiderRoute = false;
+    }
+  }
+
+  /// Projects [pos] onto the closest segment of [route] (zero-cost local math) so
+  /// the live polyline splits cleanly into traveled (muted) and remaining (active) road.
+  ({
+    LatLng snapped,
+    int segmentIndex,
+    double distanceMeters,
+    List<LatLng> completed,
+    List<LatLng> remaining,
+  })? _projectPointOnRoute(List<LatLng> route, LatLng pos) {
+    if (route.length < 2) return null;
+    double bestDistSq = double.infinity;
+    int bestSeg = 0;
+    double bestT = 0.0;
+    LatLng bestPt = route.first;
+
+    for (int i = 0; i < route.length - 1; i++) {
+      final a = route[i];
+      final b = route[i + 1];
+      final dx = b.latitude - a.latitude;
+      final dy = b.longitude - a.longitude;
+      final lenSq = dx * dx + dy * dy;
+      double t = 0.0;
+      if (lenSq > 1e-12) {
+        t = (((pos.latitude - a.latitude) * dx) +
+                ((pos.longitude - a.longitude) * dy)) /
+            lenSq;
+        t = t.clamp(0.0, 1.0);
+      }
+      final projLat = a.latitude + dx * t;
+      final projLng = a.longitude + dy * t;
+      final dLat = pos.latitude - projLat;
+      final dLng = pos.longitude - projLng;
+      final distSq = dLat * dLat + dLng * dLng;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestSeg = i;
+        bestT = t;
+        bestPt = LatLng(projLat, projLng);
+      }
+    }
+
+    final distMeters = Geolocator.distanceBetween(
+      pos.latitude,
+      pos.longitude,
+      bestPt.latitude,
+      bestPt.longitude,
+    );
+
+    final completed = <LatLng>[
+      ...route.sublist(0, bestSeg + 1),
+      if (bestT > 0.0) bestPt,
+    ];
+    final remaining = <LatLng>[
+      bestPt,
+      ...route.sublist(bestSeg + 1),
+    ];
+
+    return (
+      snapped: bestPt,
+      segmentIndex: bestSeg,
+      distanceMeters: distMeters,
+      completed: completed,
+      remaining: remaining,
+    );
+  }
+
+  /// Smoothly animates the motorbike along a multi-point road path (following road turns
+  /// instead of cutting straight across buildings) at 20 FPS.
+  void _animateRiderAlongPath(
+    List<LatLng> path, {
+    double? finalHeading,
+    int durationMs = 2000,
+  }) {
+    if (path.length < 2) return;
+    _riderAnimTimer?.cancel();
+
+    final segDists = <double>[];
+    double totalDist = 0.0;
+    for (int i = 0; i < path.length - 1; i++) {
+      final d = Geolocator.distanceBetween(
+        path[i].latitude,
+        path[i].longitude,
+        path[i + 1].latitude,
+        path[i + 1].longitude,
+      );
+      segDists.add(d);
+      totalDist += d;
+    }
+
+    if (totalDist < 1.5) {
+      _animatedBikeLocation = path.last;
+      if (finalHeading != null && finalHeading != 0) _bikeHeading = finalHeading;
+      _updateMarkers();
+      return;
+    }
+
+    const int frameMs = 50;
+    final int totalSteps = (durationMs / frameMs).round().clamp(10, 60);
+    int step = 0;
+    _riderAnimTimer = Timer.periodic(const Duration(milliseconds: frameMs), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      step++;
+      final rawT = (step / totalSteps).clamp(0.0, 1.0);
+      final easeT = rawT < 0.5
+          ? 2 * rawT * rawT
+          : 1 - math.pow(-2 * rawT + 2, 2) / 2;
+      final targetDist = easeT * totalDist;
+
+      double accum = 0.0;
+      LatLng curPos = path.last;
+      double segHeading = _bikeHeading;
+      for (int i = 0; i < segDists.length; i++) {
+        final segLen = segDists[i];
+        if (accum + segLen >= targetDist || i == segDists.length - 1) {
+          final frac = segLen > 0 ? ((targetDist - accum) / segLen).clamp(0.0, 1.0) : 0.0;
+          curPos = LatLng(
+            path[i].latitude + (path[i + 1].latitude - path[i].latitude) * frac,
+            path[i].longitude + (path[i + 1].longitude - path[i].longitude) * frac,
+          );
+          if (segLen > 0.5) {
+            segHeading = _computeBearing(path[i], path[i + 1]);
+          }
+          break;
+        }
+        accum += segLen;
+      }
+
+      _bikeHeading = _lerpBearing(_bikeHeading, segHeading, 0.35);
+      _animatedBikeLocation = curPos;
+      _updateMarkers();
+
+      if (step >= totalSteps) {
+        if (finalHeading != null && finalHeading != 0) {
+          _bikeHeading = finalHeading;
+        }
+        timer.cancel();
+      }
+    });
+  }
+
+  void _animateRiderTo(
+    LatLng target,
+    double? newHeading, {
+    int durationMs = 1000,
+    bool linear = false,
+  }) {
     _riderAnimTimer?.cancel();
     if (_animatedBikeLocation == null) {
       _animatedBikeLocation = target;
@@ -1235,7 +1498,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     }
 
     final from = _animatedBikeLocation!;
-    if (from.latitude == target.latitude && from.longitude == target.longitude) {
+    if ((from.latitude - target.latitude).abs() < 0.000003 &&
+        (from.longitude - target.longitude).abs() < 0.000003) {
       if (newHeading != null && newHeading != 0) {
         _bikeHeading = newHeading;
         _updateMarkers();
@@ -1243,34 +1507,32 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       return;
     }
 
-    if (newHeading != null && newHeading != 0) {
-      _bikeHeading = newHeading;
-    } else {
-      final dLon = (target.longitude - from.longitude) * (math.pi / 180.0);
-      final lat1 = from.latitude * (math.pi / 180.0);
-      final lat2 = target.latitude * (math.pi / 180.0);
-      final y = math.sin(dLon) * math.cos(lat2);
-      final x = math.cos(lat1) * math.sin(lat2) -
-          math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
-      final radians = math.atan2(y, x);
-      _bikeHeading = ((radians * 180.0 / math.pi) + 360.0) % 360.0;
-    }
+    final double startHeading = _bikeHeading;
+    final double targetHeading = (newHeading != null && newHeading != 0)
+        ? newHeading
+        : _computeBearing(from, target);
 
-    const int totalSteps = 10;
+    const int frameMs = 50;
+    final int totalSteps = (durationMs / frameMs).round().clamp(8, 40);
     int step = 0;
-    _riderAnimTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+    _riderAnimTimer = Timer.periodic(const Duration(milliseconds: frameMs), (timer) {
       if (!mounted) {
         timer.cancel();
         return;
       }
       step++;
-      final t = step / totalSteps;
-      final curLat = from.latitude + (target.latitude - from.latitude) * t;
-      final curLng = from.longitude + (target.longitude - from.longitude) * t;
-      setState(() {
-        _animatedBikeLocation = LatLng(curLat, curLng);
-        _updateMarkers();
-      });
+      final rawT = (step / totalSteps).clamp(0.0, 1.0);
+      final easeT = linear
+          ? rawT
+          : (rawT < 0.5
+              ? 2 * rawT * rawT
+              : 1 - math.pow(-2 * rawT + 2, 2) / 2);
+      final curLat = from.latitude + (target.latitude - from.latitude) * easeT;
+      final curLng = from.longitude + (target.longitude - from.longitude) * easeT;
+      final headingT = (rawT * 2.0).clamp(0.0, 1.0);
+      _bikeHeading = _lerpBearing(startHeading, targetHeading, headingT);
+      _animatedBikeLocation = LatLng(curLat, curLng);
+      _updateMarkers();
       if (step >= totalSteps) {
         timer.cancel();
       }
@@ -1316,11 +1578,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       );
     }
 
-    // 3. Motorbike Rider Marker (Only when status >= 3 and REAL GPS rider location exists)
-    final LatLng? riderPos = state.riderLocation ?? _animatedBikeLocation;
+    // 3. Top-Down Motorbike Driver Marker (Only when status >= 3 and valid GPS/route exists)
+    final LatLng? validRealGps =
+        _isValidThailandGps(state.riderLocation) ? state.riderLocation : null;
+    final LatLng? riderPos = _animatedBikeLocation ?? validRealGps;
 
-    if (_isVerifiedShop &&
-        state.isLalamoveDelivery &&
+    if (_useNativeLiveMap &&
+        _isLalamoveOrder &&
         riderPos != null &&
         riderPos.latitude != 0 &&
         _currentStatus >= 3) {
@@ -1330,7 +1594,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           position: riderPos,
           icon: _bikeIcon ?? BitmapDescriptor.defaultMarker,
           anchor: const Offset(0.5, 0.5),
-          rotation: state.riderHeading ?? _bikeHeading,
+          rotation: _bikeHeading != 0 ? _bikeHeading : (state.riderHeading ?? 0),
           flat: true,
           zIndexInt: 15,
           infoWindow: InfoWindow(
@@ -1341,20 +1605,78 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       );
     }
 
-    // 4. Polylines
+    // 4. Polylines — Split live road route at the rider's current position when ON_THE_WAY
+    // so the remaining route to the customer shrinks smoothly in real time ($0.00 local math).
     final polySet = <Polyline>{};
-    if (state.routePoints.isNotEmpty) {
-      polySet.add(
-        Polyline(
-          polylineId: const PolylineId('route'),
-          points: state.routePoints,
-          color: AppColors.primary,
-          width: 5,
-          jointType: JointType.round,
-          startCap: Cap.roundCap,
-          endCap: Cap.roundCap,
-        ),
-      );
+    final activeRoute = (_liveRiderRouteOverride != null &&
+            _liveRiderRouteOverride!.length >= 2)
+        ? _liveRiderRouteOverride!
+        : state.routePoints;
+
+    if (activeRoute.length >= 2) {
+      if (_useNativeLiveMap &&
+          _isLalamoveOrder &&
+          _currentStatus == 3 &&
+          riderPos != null &&
+          riderPos.latitude != 0) {
+        final proj = _projectPointOnRoute(activeRoute, riderPos);
+        if (proj != null && proj.distanceMeters <= 250) {
+          if (proj.completed.length >= 2 && _liveRiderRouteOverride == null) {
+            polySet.add(
+              Polyline(
+                polylineId: const PolylineId('route_completed'),
+                points: proj.completed,
+                color: const Color(0xFFCBD5E1),
+                width: 4,
+                jointType: JointType.round,
+                startCap: Cap.roundCap,
+                endCap: Cap.roundCap,
+              ),
+            );
+          }
+          if (proj.remaining.length >= 2) {
+            final remainingPts = [riderPos, ...proj.remaining.skip(1)];
+            polySet.add(
+              Polyline(
+                polylineId: const PolylineId('route'),
+                points: remainingPts,
+                color: AppColors.primary,
+                width: 5,
+                jointType: JointType.round,
+                startCap: Cap.roundCap,
+                endCap: Cap.roundCap,
+              ),
+            );
+          }
+        } else {
+          // Rider is off the initial polyline: draw active route from rider to customer until OSRM reroute returns
+          polySet.add(
+            Polyline(
+              polylineId: const PolylineId('route'),
+              points: userPos != null && userPos.latitude != 0
+                  ? [riderPos, userPos]
+                  : activeRoute,
+              color: AppColors.primary,
+              width: 5,
+              jointType: JointType.round,
+              startCap: Cap.roundCap,
+              endCap: Cap.roundCap,
+            ),
+          );
+        }
+      } else {
+        polySet.add(
+          Polyline(
+            polylineId: const PolylineId('route'),
+            points: activeRoute,
+            color: AppColors.primary,
+            width: 5,
+            jointType: JointType.round,
+            startCap: Cap.roundCap,
+            endCap: Cap.roundCap,
+          ),
+        );
+      }
     }
 
     if (mounted) {
@@ -1367,17 +1689,178 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
   void _syncRealRiderLocation() {
     final state = ActiveOrderState.instance;
-    // Only verified shops with Lalamove real rider GPS tracking
-    if (!_isVerifiedShop || state.isOwnFleetDelivery || !state.isLalamoveDelivery) {
+    // Only verified / Lalamove live driver tracking
+    if (!_useNativeLiveMap || state.isOwnFleetDelivery || !_isLalamoveOrder) {
+      _sandboxRouteGlideTimer?.cancel();
+      _sandboxRouteGlideTimer = null;
       return;
     }
-    if (state.riderLocation != null) {
-      _animatedBikeLocation = state.riderLocation;
-      if (state.riderHeading != null) {
-        _bikeHeading = state.riderHeading!;
-      }
-      _updateMarkers();
+    final order = state.getOrder(widget.orderId ?? state.orderId);
+    final bool hasRealThailandGps = _isValidThailandGps(state.riderLocation);
+    final bool isSandboxUrl =
+        (state.deliveryTrackingUrl ?? '').toLowerCase().contains('sandbox') ||
+        (order?.lalamoveOrderId ?? '').startsWith('LLM_');
+    final bool isSandboxDemo = isSandboxUrl && !hasRealThailandGps;
+
+    // Sandbox demo glide: ONLY in Sandbox when real Thailand GPS is absent (NEVER in Production!)
+    if (isSandboxDemo && _currentStatus == 3 && state.routePoints.length >= 2) {
+      _startSandboxRouteGlide();
+      return;
+    } else {
+      _sandboxRouteGlideTimer?.cancel();
+      _sandboxRouteGlideTimer = null;
     }
+
+    // Production / Real Lalamove GPS: smoothly glide along the free OSRM road route toward the customer
+    if (hasRealThailandGps && state.riderLocation != null) {
+      final target = state.riderLocation!;
+      final activeRoute = (_liveRiderRouteOverride != null &&
+              _liveRiderRouteOverride!.length >= 2)
+          ? _liveRiderRouteOverride!
+          : state.routePoints;
+      final userPos = state.userLocation ?? _resolveUserLatLng();
+
+      if (activeRoute.length >= 2 && _currentStatus == 3) {
+        final targetProj = _projectPointOnRoute(activeRoute, target);
+        // If real Lalamove rider deviated >180m onto an alternate road, re-fetch free OSRM route ($0.00)
+        if (targetProj != null &&
+            targetProj.distanceMeters > 180 &&
+            userPos != null &&
+            userPos.latitude != 0) {
+          _fetchLiveRiderToCustomerRoute(target, userPos);
+        }
+
+        if (_animatedBikeLocation != null &&
+            targetProj != null &&
+            targetProj.distanceMeters <= 150) {
+          final fromProj = _projectPointOnRoute(activeRoute, _animatedBikeLocation!);
+          if (fromProj != null &&
+              fromProj.distanceMeters <= 150 &&
+              targetProj.segmentIndex >= fromProj.segmentIndex) {
+            final moveDist = Geolocator.distanceBetween(
+              _animatedBikeLocation!.latitude,
+              _animatedBikeLocation!.longitude,
+              target.latitude,
+              target.longitude,
+            );
+            if (moveDist >= 5 && moveDist <= 2500) {
+              // Build road-following path through intermediate OSRM vertices so bike follows turns
+              final roadPath = <LatLng>[
+                _animatedBikeLocation!,
+                for (int i = fromProj.segmentIndex + 1;
+                    i <= targetProj.segmentIndex && i < activeRoute.length;
+                    i++)
+                  activeRoute[i],
+                targetProj.snapped,
+              ];
+              _animateRiderAlongPath(
+                roadPath,
+                finalHeading: state.riderHeading,
+                durationMs: 2200,
+              );
+              return;
+            }
+          }
+        }
+      }
+
+      _animateRiderTo(
+        target,
+        state.riderHeading,
+        durationMs: 1800,
+      );
+    } else if (state.riderLocation == null) {
+      _riderAnimTimer?.cancel();
+      _riderAnimTimer = null;
+      _animatedBikeLocation = null;
+    }
+  }
+
+  void _startSandboxRouteGlide() {
+    final state = ActiveOrderState.instance;
+    if (state.routePoints.length >= 2 && _animatedBikeLocation == null) {
+      final startPt = _pointAlongRoute(state.routePoints, _sandboxRouteProgress);
+      final lookAhead = _pointAlongRoute(
+        state.routePoints,
+        (_sandboxRouteProgress + 0.015).clamp(0.0, 1.0),
+      );
+      _bikeHeading = _computeBearing(startPt, lookAhead);
+      _animatedBikeLocation = startPt;
+      _updateMarkers();
+      // Immediately kick off the first smooth glide segment so the bike is already moving
+      _sandboxRouteProgress = (_sandboxRouteProgress + 0.012).clamp(0.0, 0.96);
+      final nextPt = _pointAlongRoute(state.routePoints, _sandboxRouteProgress);
+      _animateRiderTo(nextPt, null, durationMs: 1000, linear: true);
+    }
+    if (_sandboxRouteGlideTimer != null && _sandboxRouteGlideTimer!.isActive) {
+      return;
+    }
+    _sandboxRouteGlideTimer = Timer.periodic(
+      const Duration(milliseconds: 1000),
+      (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        final st = ActiveOrderState.instance;
+        final ord = st.getOrder(widget.orderId ?? st.orderId);
+        final isSandbox =
+            (st.deliveryTrackingUrl ?? '').toLowerCase().contains('sandbox') ||
+            (ord?.lalamoveOrderId ?? '').startsWith('LLM_');
+        final hasRealGps = _isValidThailandGps(st.riderLocation);
+        if (!isSandbox || hasRealGps || _currentStatus != 3 || st.routePoints.length < 2) {
+          timer.cancel();
+          _sandboxRouteGlideTimer = null;
+          return;
+        }
+        _sandboxRouteProgress += 0.012;
+        if (_sandboxRouteProgress > 0.96) {
+          _sandboxRouteProgress = 0.06;
+          final resetPt = _pointAlongRoute(st.routePoints, _sandboxRouteProgress);
+          final nextLook = _pointAlongRoute(st.routePoints, _sandboxRouteProgress + 0.015);
+          _animatedBikeLocation = resetPt;
+          _bikeHeading = _computeBearing(resetPt, nextLook);
+          _updateMarkers();
+          return;
+        }
+        final pt = _pointAlongRoute(st.routePoints, _sandboxRouteProgress);
+        _animateRiderTo(pt, null, durationMs: 1000, linear: true);
+      },
+    );
+  }
+
+  /// Distance-weighted interpolation along polyline so the top-down bike moves
+  /// at a steady, realistic speed across both short turns and long road segments.
+  LatLng _pointAlongRoute(List<LatLng> pts, double progress) {
+    if (pts.isEmpty) return const LatLng(13.7563, 100.5018);
+    if (pts.length == 1) return pts.first;
+    final clamped = progress.clamp(0.0, 1.0);
+    double totalDist = 0.0;
+    final segDists = <double>[];
+    for (int i = 0; i < pts.length - 1; i++) {
+      final d = Geolocator.distanceBetween(
+        pts[i].latitude,
+        pts[i].longitude,
+        pts[i + 1].latitude,
+        pts[i + 1].longitude,
+      );
+      segDists.add(d);
+      totalDist += d;
+    }
+    if (totalDist <= 0.01) return pts.first;
+    final targetDist = clamped * totalDist;
+    double accum = 0.0;
+    for (int i = 0; i < segDists.length; i++) {
+      final segLen = segDists[i];
+      if (accum + segLen >= targetDist || i == segDists.length - 1) {
+        final frac = segLen > 0 ? ((targetDist - accum) / segLen).clamp(0.0, 1.0) : 0.0;
+        final lat = pts[i].latitude + (pts[i + 1].latitude - pts[i].latitude) * frac;
+        final lng = pts[i].longitude + (pts[i + 1].longitude - pts[i].longitude) * frac;
+        return LatLng(lat, lng);
+      }
+      accum += segLen;
+    }
+    return pts.last;
   }
 
   // ignore: unused_element
@@ -1386,7 +1869,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final state = ActiveOrderState.instance;
     final shopPos = state.restaurantLatLng ?? _resolveShopLatLng();
     final userPos = state.userLocation ?? _resolveUserLatLng();
-    final LatLng? riderPos = state.riderLocation ?? _animatedBikeLocation;
+    final LatLng? riderPos = _animatedBikeLocation ??
+        (_isValidThailandGps(state.riderLocation) ? state.riderLocation : null);
     final all = [
       if (shopPos != null && shopPos.latitude != 0) shopPos,
       if (userPos != null && userPos.latitude != 0) userPos,
@@ -1433,6 +1917,21 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final order = state.getOrder(widget.orderId ?? state.orderId);
     return order?.isVerified == true || state.isVerified;
   }
+
+  bool get _isLalamoveOrder {
+    final state = ActiveOrderState.instance;
+    final order = state.getOrder(widget.orderId ?? state.orderId);
+    final url = (order?.deliveryTrackingUrl ?? state.deliveryTrackingUrl ?? '').toLowerCase();
+    final provider = (order?.deliveryProvider ?? state.deliveryProvider ?? '').toUpperCase();
+    return order?.isLalamoveDelivery == true ||
+        state.isLalamoveDelivery ||
+        provider == 'LALAMOVE' ||
+        url.contains('lalamove');
+  }
+
+  /// Native GoogleMap UI is always used for verified shops and any Lalamove delivery order.
+  /// Unverified shops pasting Grab/Bolt external links keep their existing WebView flow untouched.
+  bool get _useNativeLiveMap => _isVerifiedShop || _isLalamoveOrder;
 
   bool get _isPaymentVerified {
     final upper = _backendStatus?.toUpperCase();
@@ -1546,7 +2045,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           state.deliveryTrackingUrl!.trim().isNotEmpty;
       final bool isOwnDriver = state.isOwnFleetDelivery;
 
-      if (hasTrackingUrl || (_isVerifiedShop && !isOwnDriver)) {
+      if (hasTrackingUrl || (_useNativeLiveMap && !isOwnDriver)) {
         return _buildGrabStyleLiveTrackingScreen(context, state, storeName, total, delivery);
       } else if (_isVerifiedShop && isOwnDriver) {
         return _buildFullScreenDeliveryStatusScreen(context, state, storeName, total, delivery);
@@ -1665,7 +2164,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                         ),
                       )
                     else if (_currentStatus == 3 &&
-                        (state.deliveryTrackingUrl == null ||
+                        (_isVerifiedShop ||
+                            state.deliveryTrackingUrl == null ||
                             state.deliveryTrackingUrl!.trim().isEmpty))
                       GradientText(
                         '${context.tr('order_status.est_waiting_time')}: ~$_deliveryRemainingMinutes mins',
@@ -1735,6 +2235,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 ),
                 const SizedBox(height: 24),
               ],
+
+
             ],
 
             // Map Embed (only if status >= 3)
@@ -1758,7 +2260,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     state.deliveryTrackingUrl != null &&
                     state.deliveryTrackingUrl!.isNotEmpty;
 
-                if (!hasTrackingUrl && !_isVerifiedShop) {
+                if (!hasTrackingUrl && !_useNativeLiveMap) {
                   return const SizedBox.shrink(key: ValueKey('empty_map'));
                 }
 
@@ -1784,7 +2286,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       child: Stack(
                         children: [
-                          if (_isVerifiedShop)
+                          if (_useNativeLiveMap)
                             RepaintBoundary(
                               child: GoogleMap(
                                 initialCameraPosition: CameraPosition(
@@ -1842,7 +2344,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                 ),
                               ),
                             ),
-                          if (_isVerifiedShop)
+                          if (_useNativeLiveMap)
                             Positioned(
                               right: 12,
                               bottom: 12,
@@ -1896,11 +2398,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               })(),
             ),
 
-            // Rider Info Card (ONLY for verified shops without external tracking link when status >= 3)
-            if (_currentStatus >= 3 &&
+            // Rider Info Card (Shown for verified shops when status >= 3 or when Lalamove rider is assigned during READY_FOR_PICKUP)
+            if ((_currentStatus >= 3 ||
+                    (_currentStatus == 2 &&
+                        state.riderName != null &&
+                        state.riderName!.trim().isNotEmpty)) &&
                 _isVerifiedShop &&
-                (state.deliveryTrackingUrl == null ||
-                    state.deliveryTrackingUrl!.trim().isEmpty) &&
                 !state.isPickupFulfillment) ...[
               Container(
                 decoration: BoxDecoration(
@@ -2039,6 +2542,33 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                       ),
                                   ],
                                 ),
+                                if (state.riderName != null &&
+                                    state.riderName!.trim().isNotEmpty &&
+                                    _currentStatus == 2 &&
+                                    _isVerifiedShop) ...[
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: const Color(0xFFA7F3D0),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '🛵 ပို့ဆောင်သူ ဆိုင်သို့ ရောက်ရှိနေပြီး သင့်အော်ဒါ ထုပ်ပိုးမှုကို စောင့်ဆိုင်းနေပါသည်',
+                                      style: AppFonts.poppins(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF065F46),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -3290,10 +3820,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   bool get _isRiderNearby {
     if (_currentStatus < 3 || _currentStatus >= 4) return false;
     final state = ActiveOrderState.instance;
-    final bool hasTrackingUrl = state.deliveryTrackingUrl != null &&
-        state.deliveryTrackingUrl!.trim().isNotEmpty;
-    // Never show rider nearby alert for unverified shops, tracking link state, or own driver deliveries
-    if (!_isVerifiedShop || state.isOwnFleetDelivery || !state.isLalamoveDelivery || hasTrackingUrl) {
+    // Never show rider nearby alert for unverified shops or own driver deliveries
+    if (!_useNativeLiveMap || state.isOwnFleetDelivery || !_isLalamoveOrder) {
       return false;
     }
     if (state.isRiderNear) return true;
@@ -3301,7 +3829,26 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     return _deliveryRemainingMinutes <= 3;
   }
 
-  /// Triggers haptic buzz and local alert notification once when rider first enters near distance.
+  bool _isCodBigScreenOpen = false;
+
+  double _resolvePayableTotal() {
+    final state = ActiveOrderState.instance;
+    final delivery = state.deliveryFee ?? widget.deliveryFee;
+    final showFlexibleDeliveryFee = state.isFlexibleDelivery && _currentStatus >= 3;
+    double? adjustedTotalAmount = state.totalAmount;
+    if (showFlexibleDeliveryFee && adjustedTotalAmount != null) {
+      final payNowWithoutDelivery = state.resolvedPayNowTotal(fallbackDeliveryFee: 0);
+      if ((adjustedTotalAmount - payNowWithoutDelivery).abs() < 0.01) {
+        adjustedTotalAmount += delivery;
+      }
+    }
+    return (state.usesPayNowTotal && !showFlexibleDeliveryFee)
+        ? state.resolvedPayNowTotal(fallbackDeliveryFee: delivery)
+        : (adjustedTotalAmount ??
+              state.resolvedGrandTotal(fallbackDeliveryFee: delivery));
+  }
+
+  /// Triggers haptic buzz, local alert notification, and automatic Big-Screen COD modal when rider enters near distance.
   void _checkRiderNearAlert() {
     if (!mounted || !_isRiderNearby) return;
     if (!_isVerifiedShop) return;
@@ -3313,26 +3860,340 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     // Haptic buzz alert
     HapticFeedback.heavyImpact();
 
-    // Trigger local push notification alert
     final orderId = int.tryParse(state.orderId ?? '') ?? 0;
     final mins = _deliveryRemainingMinutes;
+    final payableTotal = _resolvePayableTotal();
+    final isCod = state.isCodPayment;
+    final amountStr = payableTotal.toStringAsFixed(0);
+
+    // Trigger local push notification alert (with exact COD cash amount if COD order)
     NotificationService().showRiderNearbyNotification(
       orderId: orderId,
-      title: 'ပို့ဆောင်သူ သင့်အနီးသို့ ရောက်ရှိနေပါပြီ 🛵',
-      body: 'သင့်တည်နေရာသို့ မကြာမီ ($mins မိနစ်ခန့်အတွင်း) ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
+      title: isCod && payableTotal > 0
+          ? 'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ! ငွေသား ฿$amountStr အသင့်ပြင်ထားပေးပါ 🛵💵'
+          : 'ပို့ဆောင်သူ သင့်အနီးသို့ ရောက်ရှိနေပါပြီ 🛵',
+      body: isCod && payableTotal > 0
+          ? 'သင့်ထံသို့ $mins မိနစ်ခန့်အတွင်း ရောက်ရှိပါတော့မည်။ ပို့ဆောင်သူအား ပေးချေရန် ငွေသား ฿$amountStr အတိ အသင့်ပြင်ထားပေးပါရန်။'
+          : 'သင့်တည်နေရာသို့ မကြာမီ ($mins မိနစ်ခန့်အတွင်း) ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
     );
+
+    // Automatically open Big-Screen COD Cash Payment Alert Modal for COD orders
+    if (isCod && payableTotal > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showCodNearbyBigScreenModal(payableTotal);
+        }
+      });
+    }
+  }
+
+  void _showCodNearbyBigScreenModal(double totalAmount) {
+    if (_isCodBigScreenOpen || !mounted) return;
+    _isCodBigScreenOpen = true;
+    final state = ActiveOrderState.instance;
+    final delivery = state.deliveryFee ?? widget.deliveryFee;
+    final foodSubtotal = (totalAmount - delivery).clamp(0.0, double.infinity);
+    final mins = _deliveryRemainingMinutes;
+    final riderName = (state.riderName ?? '').trim();
+    final riderPlate = (state.riderVehicleNumber ?? '').trim();
+
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'COD Payment Alert',
+      barrierColor: const Color(0xFF0F172A).withValues(alpha: 0.78),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (dialogContext, anim1, anim2) {
+        return SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: const Color(0xFF10B981),
+                      width: 2.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.28),
+                        blurRadius: 32,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Top Pill: Rider Nearby Status
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              PhosphorIcons.mopedBold,
+                              size: 16,
+                              color: Color(0xFFE11D48),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ (~$mins မိနစ်)',
+                              style: AppFonts.poppins(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFBE123C),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'ပို့ဆောင်သူအား ပေးချေရမည့် ငွေသား',
+                        textAlign: TextAlign.center,
+                        style: AppFonts.poppins(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'ยอดเงินสดที่ต้องชำระให้ไรเดอร์ (Cash on Delivery)',
+                        textAlign: TextAlign.center,
+                        style: AppFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Giant Big-Screen Cash Amount Box
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFECFDF5), Color(0xFFD1FAE5)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: const Color(0xFF34D399),
+                            width: 1.6,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF059669),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                'CASH ON DELIVERY • ငွေသားဖြင့် ပေးချေရန်',
+                                style: AppFonts.poppins(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '฿${totalAmount.toStringAsFixed(0)}',
+                                style: AppFonts.poppins(
+                                  fontSize: 54,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFF065F46),
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'ထိုင်းဘတ် (THB) • ชำระด้วยเงินสด',
+                              style: AppFonts.poppins(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF047857),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Subtotal + Delivery Fee Breakdown
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'အစားအသောက်တန်ဖိုး (Food)',
+                                  style: AppFonts.poppins(
+                                    fontSize: 12,
+                                    color: const Color(0xFF64748B),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  '฿${foodSubtotal.toStringAsFixed(0)}',
+                                  style: AppFonts.poppins(
+                                    fontSize: 12.5,
+                                    color: const Color(0xFF0F172A),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'ပို့ဆောင်ခ (Delivery Fee)',
+                                  style: AppFonts.poppins(
+                                    fontSize: 12,
+                                    color: const Color(0xFF64748B),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  '฿${delivery.toStringAsFixed(0)}',
+                                  style: AppFonts.poppins(
+                                    fontSize: 12.5,
+                                    color: const Color(0xFF0F172A),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (riderName.isNotEmpty || riderPlate.isNotEmpty) ...[
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 6),
+                                child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+                              ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'ပို့ဆောင်သူ (Rider)',
+                                    style: AppFonts.poppins(
+                                      fontSize: 11.5,
+                                      color: const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  Flexible(
+                                    child: Text(
+                                      [
+                                        if (riderName.isNotEmpty) riderName,
+                                        if (riderPlate.isNotEmpty) '($riderPlate)',
+                                      ].join(' '),
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppFonts.poppins(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'ပို့ဆောင်သူ ရောက်ရှိလာပါက ဤမျက်နှာပြင်ကို ပြသ၍ ငွေသား ฿${totalAmount.toStringAsFixed(0)} အတိ ပေးချေနိုင်ပါသည်။',
+                        textAlign: TextAlign.center,
+                        style: AppFonts.poppins(
+                          fontSize: 11.5,
+                          color: const Color(0xFF475569),
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          icon: const Icon(
+                            Icons.check_circle_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          label: Text(
+                            'ငွေသား ฿${totalAmount.toStringAsFixed(0)} အသင့်ပြင်ထားပါပြီ',
+                            style: AppFonts.poppins(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF059669),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            elevation: 0,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ).whenComplete(() {
+      _isCodBigScreenOpen = false;
+    });
   }
 
   Widget _buildRiderNearbyAlertCard() {
     final mins = _deliveryRemainingMinutes;
+    final state = ActiveOrderState.instance;
+    final isCod = state.isCodPayment;
+    final payableTotal = _resolvePayableTotal();
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isCod ? const Color(0xFFECFDF5) : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: const Color(0xFFE2E8F0),
-          width: 1.0,
+          color: isCod ? const Color(0xFF34D399) : const Color(0xFFE2E8F0),
+          width: isCod ? 1.4 : 1.0,
         ),
         boxShadow: [
           BoxShadow(
@@ -3342,77 +4203,116 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           ),
         ],
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              gradient: AppColors.primaryGradient,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFFE11D48).withValues(alpha: 0.22),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: const Center(
-              child: Icon(
-                PhosphorIcons.mopedBold,
-                color: Colors.white,
-                size: 22,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ!',
-                      style: AppFonts.poppins(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF0F172A),
-                      ),
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  gradient: AppColors.primaryGradient,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFE11D48).withValues(alpha: 0.22),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
-                      ),
-                      child: Text(
-                        '<$mins mins',
-                        style: AppFonts.poppins(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF334155),
+                  ],
+                ),
+                child: const Center(
+                  child: Icon(
+                    PhosphorIcons.mopedBold,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ!',
+                            style: AppFonts.poppins(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0F172A),
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
+                          ),
+                          child: Text(
+                            '<$mins mins',
+                            style: AppFonts.poppins(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      isCod && payableTotal > 0
+                          ? 'ပို့ဆောင်သူအား ပေးချေရန် ငွေသား ฿${payableTotal.toStringAsFixed(0)} အတိ အသင့်ပြင်ထားပေးပါရန်။'
+                          : 'သင့်တည်နေရာသို့ မကြာမီ ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
+                      style: AppFonts.poppins(
+                        fontSize: 12,
+                        fontWeight: isCod ? FontWeight.w600 : FontWeight.w400,
+                        color: isCod ? const Color(0xFF065F46) : const Color(0xFF64748B),
+                        height: 1.4,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  'သင့်တည်နေရာသို့ မကြာမီ ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
+              ),
+            ],
+          ),
+          if (isCod && payableTotal > 0) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _showCodNearbyBigScreenModal(payableTotal),
+                icon: const Icon(
+                  PhosphorIconsFill.money,
+                  size: 16,
+                  color: Color(0xFF059669),
+                ),
+                label: Text(
+                  'ပေးချေရမည့် ငွေသား ฿${payableTotal.toStringAsFixed(0)} မျက်နှာပြင်အပြည့်ကြည့်ရန်',
                   style: AppFonts.poppins(
                     fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: const Color(0xFF64748B),
-                    height: 1.4,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF065F46),
                   ),
                 ),
-              ],
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                ),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -4168,7 +5068,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   shape: const CircleBorder(),
                   child: InkWell(
                     onTap: () {
-                      if (hasTrackingUrl) {
+                      if (!_useNativeLiveMap && hasTrackingUrl) {
                         HapticFeedback.lightImpact();
                         if (_webController != null && !_webViewError) {
                           setState(() => _isFullScreenTracking = true);
@@ -4200,11 +5100,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       child: Center(
                         child: Icon(
-                          hasTrackingUrl
+                          (!_useNativeLiveMap && hasTrackingUrl)
                               ? Icons.fullscreen_rounded
                               : Icons.my_location_rounded,
                           color: const Color(0xFF0F172A),
-                          size: hasTrackingUrl ? 24 : 20,
+                          size: (!_useNativeLiveMap && hasTrackingUrl) ? 24 : 20,
                         ),
                       ),
                     ),
@@ -4385,6 +5285,34 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               ],
             ),
           ),
+          if (state.isCodPayment)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFA7F3D0), width: 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    PhosphorIconsFill.money,
+                    color: Color(0xFF059669),
+                    size: 14,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'COD • ฿${total.toStringAsFixed(0)}',
+                    style: AppFonts.poppins(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF065F46),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
       const SizedBox(height: 12),
@@ -4440,7 +5368,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               ],
             ),
           )
-        else if (!hasTrackingUrl)
+        else if (_useNativeLiveMap || !hasTrackingUrl)
           Row(
             children: [
               Text(
@@ -4471,11 +5399,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         _buildRiderNearbyAlertCard(),
       ],
 
-      // Professional Rider Card (Shown only for Verified shops without external tracking link)
-      if (_isVerifiedShop &&
-          (state.deliveryTrackingUrl == null ||
-              state.deliveryTrackingUrl!.trim().isEmpty) &&
-          !state.isPickupFulfillment) ...[
+      // Professional Rider Card (Shown for Verified / Lalamove delivery orders)
+      if (_useNativeLiveMap && !state.isPickupFulfillment) ...[
         const SizedBox(height: 16),
         Container(
         padding: const EdgeInsets.all(14),
@@ -4662,6 +5587,117 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           ],
         ),
       ),
+      ],
+      // Cash on Delivery (COD) Reminder Card when Rider is on the way
+      if (state.isCodPayment && _currentStatus != 4) ...[
+        const SizedBox(height: 12),
+        InkWell(
+          onTap: () => _showCodNearbyBigScreenModal(total),
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: const Color(0xFFA7F3D0),
+                width: 1.2,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      PhosphorIconsFill.money,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Cash on Delivery (COD)',
+                            style: AppFonts.poppins(
+                              color: const Color(0xFF065F46),
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF059669),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'ငွေသား',
+                              style: AppFonts.poppins(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'ပို့ဆောင်သူ ရောက်ရှိချိန်တွင် ငွေသား ฿${total.toStringAsFixed(0)} အတိ ပေးချေပေးပါရန်',
+                        style: AppFonts.poppins(
+                          color: const Color(0xFF047857),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF6EE7B7)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.fullscreen_rounded,
+                        size: 16,
+                        color: Color(0xFF059669),
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        '฿${total.toStringAsFixed(0)}',
+                        style: AppFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF065F46),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
       const SizedBox(height: 14),
 
@@ -5108,11 +6144,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final shopPos = state.restaurantLatLng ?? _resolveShopLatLng();
     final userPos = state.userLocation ?? _resolveUserLatLng();
 
-    if (hasTrackingUrl && _webController != null && !_webViewError) {
+    // For unverified shops that pasted a non-Lalamove external Grab/Bolt tracking URL, render WebView.
+    // For verified shops and ALL Lalamove delivery orders, always render the native GoogleMap with live rider GPS marker & route!
+    if (!_useNativeLiveMap && hasTrackingUrl && _webController != null && !_webViewError) {
       return WebViewWidget(controller: _webController!);
     }
 
-    if (_isVerifiedShop || (_webController == null || _webViewError)) {
+    if (_useNativeLiveMap || (_webController == null || _webViewError)) {
       return RepaintBoundary(
         child: GoogleMap(
           initialCameraPosition: CameraPosition(

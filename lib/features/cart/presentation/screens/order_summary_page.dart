@@ -91,6 +91,10 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   double _draftDistanceKm = 0.0;
   double _draftDeliveryFee = 0.0;
   double? _exactQuotedFee;
+  double? _quotedRangeMin;
+  double? _quotedRangeMax;
+  String? _quotedRangeLabel;
+  bool _hasServerQuotation = false;
   bool _isFetchingQuotation = false;
   /// Fallback until GET /delivery-range returns. 30 km and farther is blocked.
   bool _deliveryLimitEnabled = false;
@@ -174,8 +178,8 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
         // Replace the cached flag. A newer shop response must be able to turn Free off.
         _freeDeliveryActive = shop.shopPromoFreeDelivery;
       });
-      _preFetchRoute();
       _fetchDeliveryQuotation();
+      _preFetchRoute();
     } catch (_) {
       // A saved Free flag is not safe once the shop response failed.
       if (!mounted) return;
@@ -557,7 +561,13 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
           if (mounted) {
             setState(() {
               _primaryLocation = updated;
+              _exactQuotedFee = null;
+              _quotedRangeMin = null;
+              _quotedRangeMax = null;
+              _quotedRangeLabel = null;
+              _hasServerQuotation = false;
             });
+            _fetchDeliveryQuotation();
           }
           if (_hasValidDeliveryAddress()) {
             await DeliveryAddressPrefs.setCompletedSetup(true);
@@ -625,9 +635,15 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
           _primaryLocation = loc;
           _isLoadingLocation = false;
           _exactQuotedFee = null;
+          _quotedRangeMin = null;
+          _quotedRangeMax = null;
+          _quotedRangeLabel = null;
+          _hasServerQuotation = false;
+          _draftDistanceKm = 0.0;
+          _draftDeliveryFee = 0.0;
         });
-        _preFetchRoute(); // Start pre-fetching route
         _fetchDeliveryQuotation();
+        _preFetchRoute(); // Fallback OSRM route if server quotation fails
       }
     } catch (_) {
       if (mounted) setState(() => _isLoadingLocation = false);
@@ -635,8 +651,8 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   }
 
   Future<void> _fetchDeliveryQuotation() async {
+    if (!_isDelivery) return;
     final isVerified = _restaurant?.isVerified ?? widget.store.isVerified;
-    if (!isVerified || !_isDelivery) return;
     final loc = _primaryLocation;
     if (loc == null || loc.latitude == null || loc.longitude == null) return;
     if (loc.latitude == 0 && loc.longitude == 0) return;
@@ -666,22 +682,83 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       final data = body is Map && body['data'] is Map
           ? Map<String, dynamic>.from(body['data'] as Map)
           : (body is Map ? Map<String, dynamic>.from(body) : null);
-      final fee = (data?['deliveryFee'] as num?)?.toDouble() ??
-          (data?['originalFee'] as num?)?.toDouble();
-      if (fee != null && fee >= 0 && mounted) {
-        setState(() {
-          _exactQuotedFee = fee;
-          _draftDeliveryFee = fee;
-          if (data?['distanceKm'] != null) {
-            _draftDistanceKm = (data!['distanceKm'] as num).toDouble();
-          }
-          if (data?['isFreeDelivery'] == true) {
+
+      if (!mounted || data == null) return;
+
+      final serverVerified = data['isVerified'] is bool
+          ? data['isVerified'] as bool
+          : isVerified;
+      final serverDistanceKm = (data['distanceKm'] as num?)?.toDouble() ??
+          (data['estimatedDeliveryDistanceKm'] as num?)?.toDouble();
+
+      if (serverVerified) {
+        final fee = (data['deliveryFee'] as num?)?.toDouble() ??
+            (data['originalFee'] as num?)?.toDouble();
+        if (fee != null && fee >= 0) {
+          setState(() {
+            _exactQuotedFee = fee;
+            _draftDeliveryFee = fee;
+            _quotedRangeMin = null;
+            _quotedRangeMax = null;
+            _quotedRangeLabel = null;
+            _hasServerQuotation = true;
+            if (serverDistanceKm != null && serverDistanceKm > 0) {
+              _draftDistanceKm = serverDistanceKm;
+            }
+            if (data['isFreeDelivery'] == true) {
+              _freeDeliveryActive = true;
+            }
+          });
+        }
+      } else {
+        // Unverified shop: show OSRM road-distance fee range (min - max THB)
+        final serverMin =
+            (data['estimatedDeliveryFeeMin'] as num?)?.toDouble();
+        final serverMax =
+            (data['estimatedDeliveryFeeMax'] as num?)?.toDouble();
+        final serverLabel = data['estimatedDeliveryFeeLabel']?.toString();
+
+        final resolvedKm =
+            (serverDistanceKm != null && serverDistanceKm > 0)
+                ? serverDistanceKm
+                : _draftDistanceKm;
+        final resolvedMin = serverMin ??
+            (resolvedKm > 0 ? DeliveryFeeEstimate.minFee(resolvedKm) : null);
+        final resolvedMax = serverMax ??
+            (resolvedKm > 0 ? DeliveryFeeEstimate.maxFee(resolvedKm) : null);
+
+        if (resolvedMin != null && resolvedMax != null && resolvedMin > 0) {
+          final lo = resolvedMin < resolvedMax ? resolvedMin : resolvedMax;
+          final hi = resolvedMin > resolvedMax ? resolvedMin : resolvedMax;
+          final formattedLabel = (serverLabel != null &&
+                  serverLabel.trim().isNotEmpty &&
+                  serverLabel.trim().toUpperCase() != 'FREE')
+              ? serverLabel.trim()
+              : '฿ ${lo.toStringAsFixed(0)} - ฿ ${(lo == hi ? lo + 15 : hi).toStringAsFixed(0)}';
+
+          setState(() {
+            _exactQuotedFee = null;
+            _quotedRangeMin = lo;
+            _quotedRangeMax = lo == hi ? lo + 15 : hi;
+            _quotedRangeLabel = formattedLabel;
+            _draftDeliveryFee = lo;
+            if (resolvedKm > 0) {
+              _draftDistanceKm = resolvedKm;
+            }
+            _hasServerQuotation = true;
+            if (data['isFreeDelivery'] == true) {
+              _freeDeliveryActive = true;
+            }
+          });
+        } else if (data['isFreeDelivery'] == true) {
+          setState(() {
             _freeDeliveryActive = true;
-          }
-        });
+            _hasServerQuotation = true;
+          });
+        }
       }
     } catch (_) {
-      // Silently fall back to OSRM estimated fee
+      // Silently fall back to direct OSRM estimated fee
     } finally {
       if (mounted) {
         setState(() {
@@ -694,6 +771,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   }
 
   Future<void> _preFetchRoute() async {
+    if (_hasServerQuotation || _exactQuotedFee != null) return;
     if (_restaurant == null || _primaryLocation == null) return;
     if (_primaryLocation!.latitude == null ||
         _primaryLocation!.longitude == null) {
@@ -701,20 +779,20 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
     }
     if (_restaurant!.latitude == null || _restaurant!.longitude == null) return;
 
-    final start = LatLng(
+    // Route in actual delivery direction: shop -> customer
+    final shopPos = LatLng(_restaurant!.latitude!, _restaurant!.longitude!);
+    final customerPos = LatLng(
       _primaryLocation!.latitude!,
       _primaryLocation!.longitude!,
     );
-    final dest = LatLng(_restaurant!.latitude!, _restaurant!.longitude!);
-
-    // Only pre-fetch if we don't have route data yet
-    if (ActiveOrderState.instance.routePoints.isNotEmpty) return;
 
     try {
       final dio = Dio();
       final url =
-          'https://router.project-osrm.org/route/v1/driving/${start.longitude},${start.latitude};${dest.longitude},${dest.latitude}?geometries=geojson';
+          'https://router.project-osrm.org/route/v1/driving/${shopPos.longitude},${shopPos.latitude};${customerPos.longitude},${customerPos.latitude}?geometries=geojson';
       final response = await dio.get(url).timeout(const Duration(seconds: 5));
+
+      if (_hasServerQuotation || _exactQuotedFee != null || !mounted) return;
 
       if (response.statusCode == 200 &&
           response.data['routes'] != null &&
@@ -724,24 +802,24 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
         final km = distanceM / 1000;
 
         final baseFee = DeliveryFeeEstimate.minFee(km);
-        if (mounted) {
+        if (mounted && !_hasServerQuotation && _exactQuotedFee == null) {
           setState(() {
             _draftDistanceKm = km;
             _draftDeliveryFee = baseFee;
           });
         }
       } else {
-        // Fallback to straight line even in pre-fetch if OSRM is up but returns no route
-        _setFallbackRoute(start, dest);
+        // Fallback to straight-line × 1.4x detour if OSRM returns no route
+        _setFallbackRoute(shopPos, customerPos);
       }
     } catch (_) {
-      // Fallback to straight line on error/timeout
-      _setFallbackRoute(start, dest);
+      // Fallback to straight-line × 1.4x detour on error/timeout
+      _setFallbackRoute(shopPos, customerPos);
     }
   }
 
   void _setFallbackRoute(LatLng start, LatLng dest) {
-    if (ActiveOrderState.instance.routePoints.isNotEmpty) return;
+    if (_hasServerQuotation || _exactQuotedFee != null || !mounted) return;
 
     final distanceM = Geolocator.distanceBetween(
       start.latitude,
@@ -749,10 +827,11 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       dest.latitude,
       dest.longitude,
     );
-    final km = distanceM / 1000;
+    // Apply 1.4x urban routing detour factor (mirrors GeoDistance.estimatedRoutingKm)
+    final km = (distanceM / 1000) * 1.4;
 
     final baseFee = DeliveryFeeEstimate.minFee(km);
-    if (mounted) {
+    if (mounted && !_hasServerQuotation && _exactQuotedFee == null) {
       setState(() {
         _draftDistanceKm = km;
         _draftDeliveryFee = baseFee;
@@ -774,7 +853,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
     if (isVerified) {
       return _exactQuotedFee == null;
     }
-    return _draftDeliveryFee == 0.0;
+    return _quotedRangeMin == null && _draftDeliveryFee == 0.0;
   }
 
   bool get _isFreeDelivery {
@@ -807,6 +886,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
     if (isVerified && _exactQuotedFee != null) {
       return '฿ ${_exactQuotedFee!.toStringAsFixed(0)}';
     }
+    if (!isVerified && _quotedRangeLabel != null && _quotedRangeLabel!.isNotEmpty) {
+      return _quotedRangeLabel!;
+    }
     final km = _draftDistanceKm;
     if (km == 0.0) {
       return _isFetchingQuotation ? '...' : '฿ 0.00';
@@ -823,6 +905,11 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
     if (isVerified && _exactQuotedFee != null) {
       final total = payableTotal + _exactQuotedFee!;
       return '฿ ${total.toStringAsFixed(0)}';
+    }
+    if (!isVerified && _quotedRangeMin != null && _quotedRangeMax != null) {
+      final minTotal = payableTotal + _quotedRangeMin!;
+      final maxTotal = payableTotal + _quotedRangeMax!;
+      return '฿ ${minTotal.toStringAsFixed(0)} - ฿ ${maxTotal.toStringAsFixed(0)}';
     }
     if (_draftDistanceKm == 0.0) {
       return payableTotal.toFormattedPrice();
@@ -1174,13 +1261,17 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
           if (_primaryLocation?.longitude != null)
             "lon": _primaryLocation!.longitude,
           ..._orderLocationPayload(),
-          if (_isDelivery && (_exactQuotedFee != null || _draftDeliveryFee > 0))
+          if ((_restaurant?.isVerified ?? widget.store.isVerified) &&
+              _isDelivery &&
+              (_exactQuotedFee != null || _draftDeliveryFee > 0))
             "deliveryFee": _exactQuotedFee ?? _draftDeliveryFee,
           "paymentMethodId": _resolvePaymentMethodId(
             _paymentTypes,
             _selectedPaymentMethodId,
           ),
-          if (_selectedDirectChannel == 'COD')
+          if ((_restaurant?.isVerified ?? widget.store.isVerified) &&
+              _isDelivery &&
+              _selectedDirectChannel == 'COD')
             "paymentChannel": "COD",
           "items": storeItems
               .map(
@@ -1309,9 +1400,11 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       final effectiveDeliveryFee = _isDelivery
           ? (_isFreeDelivery
               ? 0.0
-              : (_exactQuotedFee ??
-                  (responseData?['deliveryFee'] as num?)?.toDouble() ??
-                  _draftDeliveryFee))
+              : (isVerified
+                  ? (_exactQuotedFee ??
+                      (responseData?['deliveryFee'] as num?)?.toDouble() ??
+                      _draftDeliveryFee)
+                  : ((responseData?['deliveryFee'] as num?)?.toDouble() ?? 0.0)))
           : 0.0;
 
       ActiveOrderState.instance.setOrderDetails(
@@ -1703,8 +1796,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                                       onTap: () async {
                                         setState(() => _isDelivery = true);
                                         await _ensureDeliveryAddressIfNeeded();
-                                        final isVerified = _restaurant?.isVerified ?? widget.store.isVerified;
-                                        if (isVerified && _exactQuotedFee == null) {
+                                        if (!_hasServerQuotation) {
                                           _fetchDeliveryQuotation();
                                         }
                                       },
@@ -2180,7 +2272,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                                               ),
                                             )
                                           : Text(
-                                              _draftDeliveryFee > 0
+                                              (_draftDeliveryFee > 0 ||
+                                                      _exactQuotedFee != null ||
+                                                      _quotedRangeLabel != null)
                                                   ? _getEstimatedDeliveryFeeText()
                                                   : '—',
                                               style: AppFonts.poppins(
