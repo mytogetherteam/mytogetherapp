@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
 import 'package:mytogetherapp/core/utils/api_response_utils.dart';
@@ -130,6 +131,14 @@ class WishlistRepository extends ChangeNotifier {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/wishlist/menu-items',
       queryParameters: {'page': page, 'size': size},
+      options: Options(
+        extra: {
+          '@dio_cache_interceptor@': CacheOptions(
+            store: MemCacheStore(),
+            policy: CachePolicy.refresh,
+          ),
+        },
+      ),
     );
 
     final paged = _parsePagedResponse(response.data, page: page, size: size);

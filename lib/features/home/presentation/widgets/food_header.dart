@@ -78,9 +78,13 @@ class _FoodHeaderState extends State<FoodHeader> {
           .getPrimaryLocation()
           .timeout(const Duration(seconds: 8));
       if (loc != null && mounted) {
-        UserLocationRepository.instance.setActiveLocation(loc);
+        final chosen = UserLocationRepository.instance.activeLocation;
+        if (chosen == null) {
+          UserLocationRepository.instance.setActiveLocation(loc);
+        }
         setState(() {
-          _displayLocation = loc;
+          _displayLocation =
+              UserLocationRepository.instance.activeLocation ?? loc;
           _isLoading = false;
         });
         return;

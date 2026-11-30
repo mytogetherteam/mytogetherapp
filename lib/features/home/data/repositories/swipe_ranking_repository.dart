@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_client.dart';
 import '../models/shop_feed_item_dto.dart';
@@ -6,11 +8,21 @@ class SwipeRankingRepository {
   static final SwipeRankingRepository instance = SwipeRankingRepository._();
   SwipeRankingRepository._();
 
+  static final Options _livePriceOptions = Options(
+    extra: {
+      '@dio_cache_interceptor@': CacheOptions(
+        store: MemCacheStore(),
+        policy: CachePolicy.refresh,
+      ),
+    },
+  );
+
   Future<List<ShopFeedItemDto>> getSwipeCandidates({int limit = 20}) async {
     try {
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/menu-items/swipe-candidates',
         queryParameters: {'limit': limit},
+        options: _livePriceOptions,
       );
       if (response.statusCode == 200) {
         final data = response.data['data'] as List;
@@ -27,6 +39,7 @@ class SwipeRankingRepository {
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/menu-items/leaderboard',
         queryParameters: {'limit': limit},
+        options: _livePriceOptions,
       );
       if (response.statusCode == 200) {
         final data = response.data['data'] as List;
@@ -53,6 +66,7 @@ class SwipeRankingRepository {
     try {
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/menu-items/swipe-history/today',
+        options: _livePriceOptions,
       );
       final List<dynamic> data = response.data['data'] ?? [];
       return data.map((json) => ShopFeedItemDto.fromJson(json)).toList();

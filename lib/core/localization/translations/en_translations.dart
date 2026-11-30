@@ -255,6 +255,8 @@ const Map<String, String> kEnTranslations = {
   'home.special_promotion': 'Special Promotion',
   'home.promotions_ads': 'Promotions & Ads',
   'home.restaurants_nearby': 'Restaurants Nearby',
+  'home.flash_now': 'Flash now',
+  'home.nearby_load_failed': 'Could not load restaurants for this address.',
   'restaurants.tab_delivery': 'Delivery Available',
   'restaurants.tab_visit_only': 'Go & Eat',
   'restaurants.empty_delivery': 'No delivery restaurants nearby',

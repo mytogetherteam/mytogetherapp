@@ -9,6 +9,7 @@ import '../../data/repositories/restaurant_repository.dart';
 import '../../data/models/menu_item_dto.dart';
 import '../../data/models/trending_item_dto.dart';
 import '../../../../features/auth/data/repositories/user_location_repository.dart';
+import '../../../../core/location/location_refresh_mixin.dart';
 
 class TodaysOverviewSection extends StatefulWidget {
   final String? title;
@@ -24,7 +25,8 @@ class TodaysOverviewSection extends StatefulWidget {
   State<TodaysOverviewSection> createState() => _TodaysOverviewSectionState();
 }
 
-class _TodaysOverviewSectionState extends State<TodaysOverviewSection> {
+class _TodaysOverviewSectionState extends State<TodaysOverviewSection>
+    with LocationRefreshMixin {
   Future<List<TrendingItemDto>>? _trendingFuture;
   final Map<String, bool> _localFavorites = {};
 
@@ -46,10 +48,18 @@ class _TodaysOverviewSectionState extends State<TodaysOverviewSection> {
         radiusKm: 10.0,
         size: 10,
       ).timeout(const Duration(seconds: 8));
-      return section.items;
+      return section.items.where((item) => item.deliveryEnabled).toList();
     } catch (e) {
       return [];
     }
+  }
+
+  @override
+  void onActiveLocationChanged() {
+    if (widget.items != null) return;
+    setState(() {
+      _trendingFuture = _fetchTrending();
+    });
   }
 
   Future<void> _toggleFavorite(TrendingItemDto item) async {

@@ -356,7 +356,9 @@ class UserLocationRepository extends ChangeNotifier {
       } catch (_) {}
     }
 
-    _activeLocation = loc;
-    return loc;
+    // Keep a session selection. Replacing it with the saved primary would
+    // send the next restaurant fetch to a different pin without a reload.
+    _activeLocation ??= loc;
+    return _activeLocation;
   }
 }

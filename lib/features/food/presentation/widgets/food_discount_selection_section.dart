@@ -168,6 +168,7 @@ class _FoodDiscountSelectionSectionState
 
     final dealsDto = _deals;
     final deals = (dealsDto?.items ?? [])
+        .where((item) => item.deliveryEnabled)
         .take(FoodDiscountSelectionSection.previewItemLimit)
         .toList();
     if (!_loadingDeals && deals.isEmpty) return const SizedBox.shrink();

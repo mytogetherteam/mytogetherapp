@@ -11,6 +11,7 @@ import 'package:mytogetherapp/features/home/data/new_user_free_delivery.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/food_quick_access_section.dart';
 import 'package:mytogetherapp/features/cart/presentation/widgets/active_order_bar.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/food_restaurants_section.dart';
+import 'package:mytogetherapp/features/home/presentation/widgets/flash_events_section.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/trending_shops_section.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/popular_brands_section.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/collections_section.dart';
@@ -270,6 +271,7 @@ class _FoodPageState extends State<FoodPage> {
                           const SizedBox(height: 32),
                         ] else
                           const SizedBox(height: 32),
+                        const FlashEventsSection(radiusKm: 20),
                         const FoodRestaurantsSection(),
                         const TrendingShopsSection(),
                         PopularBrandsSection(

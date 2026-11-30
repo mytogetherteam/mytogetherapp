@@ -8,6 +8,7 @@ import '../screens/food_collection_list_page.dart';
 import '../screens/restaurant_detail_page.dart';
 import '../../data/repositories/restaurant_repository.dart';
 import '../../../../features/auth/data/repositories/user_location_repository.dart';
+import '../../../../core/location/location_refresh_mixin.dart';
 import '../../data/restaurant_data.dart' show Restaurant;
 import 'image_skeleton_loader.dart';
 
@@ -20,7 +21,8 @@ class PopularBrandsSection extends StatefulWidget {
   State<PopularBrandsSection> createState() => _PopularBrandsSectionState();
 }
 
-class _PopularBrandsSectionState extends State<PopularBrandsSection> {
+class _PopularBrandsSectionState extends State<PopularBrandsSection>
+    with LocationRefreshMixin {
   Future<List<Restaurant>>? _restaurantsFuture;
   int _currentPage = 0;
 
@@ -28,6 +30,14 @@ class _PopularBrandsSectionState extends State<PopularBrandsSection> {
   void initState() {
     super.initState();
     _restaurantsFuture = _loadPopularBrands();
+  }
+
+  @override
+  void onActiveLocationChanged() {
+    setState(() {
+      _currentPage = 0;
+      _restaurantsFuture = _loadPopularBrands();
+    });
   }
 
   Future<List<Restaurant>> _loadPopularBrands() async {

@@ -9,6 +9,7 @@ import 'package:flutter_native_splash/flutter_native_splash.dart';
 import '../widgets/category_card.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/todays_overview_section.dart';
 import '../widgets/restaurants_nearby_section.dart';
+import '../widgets/flash_events_section.dart';
 import '../widgets/top_places_nearby_section.dart';
 import '../../../../core/utils/navigation_controller.dart';
 import '../../data/models/banner_image_dto.dart';
@@ -925,6 +926,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               key: ValueKey('coupons_$_refreshKey'),
                               title: context.tr('coupon.coupons_title'),
                               target: 'ALL',
+                            ),
+                            FlashEventsSection(
+                              key: ValueKey('flash_$_refreshKey'),
                             ),
                             RestaurantsNearbySection(
                               key: ValueKey('nearby_$_refreshKey'),

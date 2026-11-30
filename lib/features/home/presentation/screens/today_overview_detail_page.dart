@@ -89,7 +89,10 @@ class _TodayOverviewDetailPageState extends State<TodayOverviewDetailPage> {
         size: _pageSize,
         forceRefresh: page == 0,
       );
-      final items = deals.items.map(_mapShopFeedToMenuItem).toList();
+      final items = deals.items
+          .where((item) => item.deliveryEnabled)
+          .map(_mapShopFeedToMenuItem)
+          .toList();
       final lastPage = deals.totalCount > 0
           ? ((deals.totalCount + _pageSize - 1) / _pageSize).ceil()
           : 0;
@@ -126,7 +129,10 @@ class _TodayOverviewDetailPageState extends State<TodayOverviewDetailPage> {
       size: _pageSize,
     );
     return PaginatedPage(
-      items: section.items.map(_mapTrendingToMenuItem).toList(),
+      items: section.items
+          .where((item) => item.deliveryEnabled)
+          .map(_mapTrendingToMenuItem)
+          .toList(),
       hasMore: section.hasMore,
     );
   }

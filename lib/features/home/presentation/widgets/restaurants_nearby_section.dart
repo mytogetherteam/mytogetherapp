@@ -127,7 +127,13 @@ class _RestaurantsNearbySectionState extends State<RestaurantsNearbySection>
           return _buildSkeleton(context);
         }
         if (snapshot.hasError) {
-          return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+            child: Text(
+              context.tr('home.nearby_load_failed'),
+              style: AppFonts.poppins(fontSize: 14, color: Colors.black54),
+            ),
+          );
         }
 
         final List<Restaurant> allRestaurants = snapshot.data ?? [];

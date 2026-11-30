@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
 import 'models/cart_dto.dart';
 
@@ -11,6 +12,15 @@ class CartRepository {
   CartRepository._internal();
 
   final ApiClient _apiClient = ApiClient();
+
+  static final Options _livePriceOptions = Options(
+    extra: {
+      '@dio_cache_interceptor@': CacheOptions(
+        store: MemCacheStore(),
+        policy: CachePolicy.refresh,
+      ),
+    },
+  );
 
   /// True when the backend rejected an add because another shop's cart has items.
   static bool isShopConflict(Object error) {
@@ -55,6 +65,7 @@ class CartRepository {
       final response = await _apiClient.dio.get(
         '${ApiClient.apiPrefix}/cart',
         queryParameters: queryParams.isEmpty ? null : queryParams,
+        options: _livePriceOptions,
       );
       if (response.statusCode == 200) {
         final data = response.data['data'];
@@ -102,7 +113,10 @@ class CartRepository {
   /// Returns a list of all active carts.
   Future<List<CartDto>> getAllCarts() async {
     try {
-      final response = await _apiClient.dio.get('${ApiClient.apiPrefix}/cart/list');
+      final response = await _apiClient.dio.get(
+        '${ApiClient.apiPrefix}/cart/list',
+        options: _livePriceOptions,
+      );
       if (response.statusCode == 200) {
         final data = response.data['data'];
         if (data is List) {

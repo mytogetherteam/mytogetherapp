@@ -45,6 +45,7 @@ class SearchRepository {
     int page = 1,
     int size = 20,
     SearchFilters? filters,
+    bool? deliveryEnabled,
   }) async {
     _requireAuth();
     final response = await _apiClient.dio.get(
@@ -53,6 +54,7 @@ class SearchRepository {
         'latitude': latitude,
         'longitude': longitude,
         'radiusKm': ?radiusKm,
+        'deliveryEnabled': ?deliveryEnabled,
         if (search != null && search.trim().isNotEmpty) ...{
           'search': search.trim(),
           'q': search.trim(),
@@ -73,6 +75,9 @@ class SearchRepository {
     int page = 1,
     int size = 10,
     int? days,
+    double? latitude,
+    double? longitude,
+    bool? deliveryEnabled,
   }) async {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/shop-profile/trending',
@@ -80,6 +85,9 @@ class SearchRepository {
         'page': page,
         'size': size,
         'days': ?days,
+        'latitude': ?latitude,
+        'longitude': ?longitude,
+        'deliveryEnabled': ?deliveryEnabled,
       },
       options: _freshShopOptions,
     );
@@ -107,9 +115,10 @@ class SearchRepository {
         'page': page,
         'size': size,
       },
-      options: timeZone != null
-          ? Options(headers: {'X-Timezone': timeZone})
-          : null,
+      options: Options(
+        headers: timeZone != null ? {'X-Timezone': timeZone} : null,
+        extra: _freshShopOptions.extra,
+      ),
     );
     return TrendingSectionDto.fromTrendingNearbyResponse(
       response.data as Map<String, dynamic>,
@@ -176,6 +185,7 @@ class SearchRepository {
         'q': trimmed,
         'shopId': ?shopId,
       },
+      options: _freshShopOptions,
     );
 
     final raw = response.data;
@@ -192,12 +202,18 @@ class SearchRepository {
   Future<SearchPageResult> getPopularShops({
     int page = 1,
     int size = 10,
+    double? latitude,
+    double? longitude,
+    bool? deliveryEnabled,
   }) async {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/shop-profile/popular',
       queryParameters: {
         'page': page,
         'size': size,
+        'latitude': ?latitude,
+        'longitude': ?longitude,
+        'deliveryEnabled': ?deliveryEnabled,
       },
       options: _freshShopOptions,
     );
