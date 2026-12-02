@@ -253,6 +253,7 @@ const Map<String, String> kMmTranslations = {
   'home.promotions_ads': 'ပရိုမိုးရှင်းနှင့် ကြော်ငြာ',
   'home.restaurants_nearby': 'ဒီနားက ဆိုင်ကောင်းများ 🫰',
   'home.flash_now': 'ဖလက်ရှ် အခု',
+  'home.flash_empty': 'အခု ဖလက်ရှ် မရှိသေးဘူး',
   'home.nearby_load_failed': 'ဒီလိပ်စာအတွက် ဆိုင်တွေ မဖွင့်နိုင်သေးဘူး။',
   'restaurants.tab_delivery': 'မှာစားလို့ရ',
   'restaurants.tab_visit_only': 'သွားစားလိုက်ရုံပဲ',

@@ -259,7 +259,7 @@ class _RestaurantsNearbySectionState extends State<RestaurantsNearbySection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 32),
+        const SizedBox(height: 48),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(

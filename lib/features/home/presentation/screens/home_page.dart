@@ -62,6 +62,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _bgImageUrl;
   String? _bgThemeName;
   int _refreshKey = 0;
+  int _flashVisit = 0;
+  bool _homeTabHidden = false;
   DateTime? _lastResumeRefreshAt;
   Timer? _titleTimer;
   final ValueNotifier<bool> _showThemeNameInAppBar = ValueNotifier<bool>(false);
@@ -148,7 +150,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (NavigationController.instance.currentIndex.value == 0) {
       _startTimers();
+      if (_homeTabHidden) {
+        _homeTabHidden = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _flashVisit++);
+        });
+      }
     } else {
+      _homeTabHidden = true;
       _stopTimers();
     }
   }
@@ -928,7 +937,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               target: 'ALL',
                             ),
                             FlashEventsSection(
-                              key: ValueKey('flash_$_refreshKey'),
+                              key: ValueKey('flash_${_refreshKey}_$_flashVisit'),
+                              radiusKm: 20,
+                              // Restaurants Nearby already leaves 48 above its title.
+                              gapBelow: 8,
                             ),
                             RestaurantsNearbySection(
                               key: ValueKey('nearby_$_refreshKey'),
