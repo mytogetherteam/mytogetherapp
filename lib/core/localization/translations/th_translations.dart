@@ -245,6 +245,8 @@ const Map<String, String> kThTranslations = {
   'home.promotions_ads': 'โปรโมชันและโฆษณา',
   'home.restaurants_nearby': 'ร้านอาหารใกล้เคียง',
   'home.flash_now': 'แฟลชตอนนี้',
+  'home.flash_ends': 'ถึง {time}',
+  'home.flash_left': 'อีก {time}',
   'home.flash_empty': 'ตอนนี้ยังไม่มีแฟลช',
   'home.nearby_load_failed': 'โหลดร้านสำหรับที่อยู่นี้ไม่สำเร็จ',
   'restaurants.tab_delivery': 'เดลิเวอรี',

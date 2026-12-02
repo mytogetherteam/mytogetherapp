@@ -19,6 +19,7 @@ import '../../features/announcements/presentation/announcement_presenter.dart';
 import '../../features/cart/data/active_order_state.dart';
 import 'package:mytogetherapp/features/chat/presentation/screens/chat_page.dart';
 import 'package:mytogetherapp/features/chat/presentation/widgets/in_app_chat_banner.dart';
+import 'package:mytogetherapp/core/utils/navigation_controller.dart';
 import 'package:mytogetherapp/features/social/presentation/screens/shared_post_page.dart';
 
 class NotificationService {
@@ -643,6 +644,14 @@ class NotificationService {
     }
 
     final subType = data['subType']?.toString().toUpperCase();
+    if (message != null && subType == 'FLASH_SALE_ENDING') {
+      _navigateWhenReady((nav) {
+        nav.popUntil((route) => route.isFirst);
+        NavigationController.instance.goToFoodTab();
+      });
+      return;
+    }
+
     final postId = int.tryParse(data['postId']?.toString() ?? '');
     if (message != null &&
         postId != null &&

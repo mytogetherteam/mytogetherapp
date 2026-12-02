@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
+import 'package:mytogetherapp/core/utils/navigation_controller.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import '../../data/models/notification_model.dart';
 import '../../data/repositories/notification_repository.dart';
@@ -81,6 +82,13 @@ class _NotificationsPageState extends State<NotificationsPage> with SingleTicker
 
     if (notification.isOrderNotification) {
       await navigateToOrderFromNotification(context, notification.referenceId!);
+      return;
+    }
+
+    if (notification.isFlashSaleNotification) {
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) navigator.pop();
+      NavigationController.instance.goToFoodTab();
       return;
     }
 
