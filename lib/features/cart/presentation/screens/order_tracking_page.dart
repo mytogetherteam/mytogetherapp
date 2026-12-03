@@ -25,6 +25,7 @@ import 'awaiting_payment_page.dart';
 import 'order_cancel_page.dart';
 import 'order_complete_page.dart';
 import 'order_status_page.dart';
+import '../widgets/food_game/food_game_banner.dart';
 import '../../../../core/network/websocket_service.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/presentation/widgets/primary_gradient_button.dart';
@@ -1813,6 +1814,8 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
                                           ],
                                         ),
                                         const SizedBox(height: 16),
+                                        const FoodGameBanner(),
+                                        const SizedBox(height: 16),
                                         Container(
                                           padding: const EdgeInsets.all(16),
                                           decoration: BoxDecoration(
@@ -2338,7 +2341,8 @@ class _OrderTrackingPageState extends State<OrderTrackingPage>
                       final remainingSeconds = (600 * (1.0 - _idleSolidController.value)).toInt();
                       final minutes = (remainingSeconds / 60).floor();
                       final seconds = remainingSeconds % 60;
-                      final timeStr = '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')} mins';
+                      final timeStr =
+                          '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')} ${context.tr('order_status.mins_unit')}';
 
                       return Opacity(
                         opacity: _timePulsingController.value,

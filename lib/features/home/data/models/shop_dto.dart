@@ -544,8 +544,14 @@ class ShopDetailDto {
        _estimatedTime = estimatedTime;
 
   factory ShopDetailDto.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'] ?? json['shopId'];
+    final parsedId = rawId is int
+        ? rawId
+        : (rawId is num
+            ? rawId.toInt()
+            : int.tryParse(rawId?.toString() ?? '') ?? 0);
     return ShopDetailDto(
-      id: json['id'] ?? 0,
+      id: parsedId,
       name: (json['name'] as String? ?? json['nameEn'] as String?) ?? '',
       nameEn: json['nameEn'] as String?,
       nameMm: json['nameMm'] as String?,

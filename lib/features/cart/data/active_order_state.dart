@@ -1164,14 +1164,10 @@ class ActiveOrderState extends ChangeNotifier {
       // Backend: GET /api/user/orders/:id (UserOrdersController.findAwaitingPaymentInfo).
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/orders/$sanitizedOrderId',
-        options: Options(
-          extra: {
-            '@dio_cache_interceptor@': CacheOptions(
-              store: MemCacheStore(),
-              policy: CachePolicy.refresh,
-            ),
-          },
-        ),
+        options: const CacheOptions(
+          store: null,
+          policy: CachePolicy.refresh,
+        ).toOptions(),
       );
 
       if (response.statusCode == 200 && response.data != null) {
@@ -1245,14 +1241,10 @@ class ActiveOrderState extends ChangeNotifier {
     try {
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/orders/$sanitized',
-        options: Options(
-          extra: {
-            '@dio_cache_interceptor@': CacheOptions(
-              store: MemCacheStore(),
-              policy: CachePolicy.refresh,
-            ),
-          },
-        ),
+        options: const CacheOptions(
+          store: null,
+          policy: CachePolicy.refresh,
+        ).toOptions(),
       );
       if (response.statusCode != 200 || response.data == null) return;
 

@@ -434,6 +434,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
 
 
 
+  // Phase-1 Lalamove SIT agreement: hide COD until separate ICOD commercial agreement.
+  static const bool _enableCodCheckout = false;
+
   /// Stores the payment list and keeps the current selection valid, defaulting
   /// to the first active method when nothing valid is selected yet.
   void _applyPaymentTypes(List<ShopPaymentTypeDto> methods) {
@@ -446,10 +449,14 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       _trueMoneyApiIconUrl = tmMethod.iconUrl;
     }
 
+    if (!_enableCodCheckout && _selectedDirectChannel == 'COD') {
+      _selectedDirectChannel = 'PROMPTPAY';
+    }
+
     final active = methods.where((t) => t.isActive).toList();
     final isVerifiedShop = _restaurant?.isVerified ?? widget.store.isVerified;
     if (isVerifiedShop) {
-      if (_selectedDirectChannel == 'COD') {
+      if (_enableCodCheckout && _selectedDirectChannel == 'COD') {
         final cod = active.where((t) => t.isCashOnDelivery).firstOrNull;
         if (cod != null) {
           _selectedPaymentMethodId = cod.paymentMethodId;
@@ -1269,7 +1276,8 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
             _paymentTypes,
             _selectedPaymentMethodId,
           ),
-          if ((_restaurant?.isVerified ?? widget.store.isVerified) &&
+          if (_enableCodCheckout &&
+              (_restaurant?.isVerified ?? widget.store.isVerified) &&
               _isDelivery &&
               _selectedDirectChannel == 'COD')
             "paymentChannel": "COD",
@@ -1319,7 +1327,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       final serverPaymentChannel = responseData?['paymentChannel']?.toString() ??
           responseData?['payment_channel']?.toString();
       final effectivePaymentChannel = serverPaymentChannel ??
-          (_selectedDirectChannel == 'COD' ? 'COD' : (isVerified ? 'OMISE' : null));
+          ((_enableCodCheckout && _selectedDirectChannel == 'COD')
+              ? 'COD'
+              : (isVerified ? 'OMISE' : null));
       ActiveOrderState.instance.setActiveOrder(
         storeName: widget.store.name,
         restaurantName: _restaurant?.name ?? widget.store.name,
@@ -1977,10 +1987,15 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                                         MaterialPageRoute(
                                           builder: (context) =>
                                               RestaurantDetailPage(
-                                                id: currentStore
-                                                    .items
-                                                    .first
-                                                    .restaurantId,
+                                                id: (currentStore.shopId != null &&
+                                                        currentStore.shopId! > 0)
+                                                    ? currentStore.shopId!
+                                                        .toString()
+                                                    : (_restaurant?.id ??
+                                                        currentStore
+                                                            .items
+                                                            .first
+                                                            .restaurantId),
                                                 name: currentStore.name,
                                               ),
                                         ),
@@ -2015,10 +2030,15 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
                                       MaterialPageRoute(
                                         builder: (context) =>
                                             RestaurantDetailPage(
-                                              id: currentStore
-                                                  .items
-                                                  .first
-                                                  .restaurantId,
+                                              id: (currentStore.shopId != null &&
+                                                      currentStore.shopId! > 0)
+                                                  ? currentStore.shopId!
+                                                      .toString()
+                                                  : (_restaurant?.id ??
+                                                      currentStore
+                                                          .items
+                                                          .first
+                                                          .restaurantId),
                                               name: currentStore.name,
                                             ),
                                       ),
@@ -2778,7 +2798,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
     final active = paymentTypes.where((t) => t.isActive).toList();
     final isVerified = _restaurant?.isVerified ?? widget.store.isVerified;
     if (isVerified) {
-      if (_selectedDirectChannel == 'COD') {
+      if (_enableCodCheckout && _selectedDirectChannel == 'COD') {
         final cod = active.where((t) => t.isCashOnDelivery).firstOrNull;
         if (cod != null) return cod.paymentMethodId;
       } else {
@@ -3031,7 +3051,7 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   // VERIFIED SHOP PAYMENT OPTIONS (GRAB & FOODPANDA STANDARD)
   // ─────────────────────────────────────────────────────────────
   Widget _buildVerifiedShopPaymentSection(List<ShopPaymentTypeDto> paymentTypes) {
-    final hasCod = _isDelivery;
+    final hasCod = _enableCodCheckout && _isDelivery;
 
     final promptPayType = paymentTypes.where((t) =>
       (t.paymentMethodName?.toLowerCase().contains('prompt') ?? false) ||

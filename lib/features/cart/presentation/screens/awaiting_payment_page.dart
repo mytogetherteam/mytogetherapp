@@ -1376,7 +1376,8 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
 
                     // ── Flexible Delivery Note ──
                     if (order?.isFlexibleDelivery == true &&
-                        order?.isAwaitingShopConfirmation != true) ...[
+                        order?.isAwaitingShopConfirmation != true &&
+                        order?.isCodPayment != true) ...[
                       FlexibleDeliveryNote(
                         estimatedFee: order?.displayDeliveryFee?.isNotEmpty == true
                             ? order!.displayDeliveryFee!

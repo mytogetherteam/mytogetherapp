@@ -2,6 +2,7 @@ import '../../data/services/thailand_alert_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:mytogetherapp/core/localization/locale_controller.dart';
@@ -12,6 +13,71 @@ import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:mytogetherapp/core/utils/haptic_splash_factory.dart';
 import '../widgets/tm47_checker_sheet.dart';
 import 'feature_detail_pages.dart';
+
+void _showThailandAlertFeedback(
+  BuildContext context, {
+  required ThailandAlertStatus status,
+  required String successMessage,
+  String? permissionDeniedMessage,
+  String? failedMessage,
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger.hideCurrentSnackBar();
+
+  String loc(String en, String mm, String th) =>
+      LocaleController.instance.localized(en: en, mm: mm, th: th);
+
+  if (status == ThailandAlertStatus.success) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(successMessage),
+        backgroundColor: const Color(0xFF0F172A),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    return;
+  }
+
+  if (status == ThailandAlertStatus.permissionDenied) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          permissionDeniedMessage ??
+              loc(
+                'Notification permission is disabled. Enable notifications in phone Settings.',
+                'သတိပေးချက် (Notification) ခွင့်ပြုချက် ပိတ်ထားပါသည်။ ဖုန်း Settings တွင် ဖွင့်ပေးပါ။',
+                'ปิดสิทธิ์การแจ้งเตือนอยู่ กรุณาเปิดการแจ้งเตือนในการตั้งค่าโทรศัพท์',
+              ),
+        ),
+        backgroundColor: const Color(0xFFB45309),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: loc('Settings', 'ဆက်တင်ဖွင့်ရန်', 'ตั้งค่า'),
+          textColor: Colors.white,
+          onPressed: openAppSettings,
+        ),
+      ),
+    );
+    return;
+  }
+
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        failedMessage ??
+            loc(
+              'Could not schedule notification on this device. Please check Settings and try again.',
+              'ဤဖုန်းတွင် သတိပေးချက် မသတ်မှတ်နိုင်ပါ။ Settings ကို စစ်ဆေးပြီး ပြန်လည်ကြိုးစားပါ။',
+              'ไม่สามารถตั้งการแจ้งเตือนบนอุปกรณ์นี้ได้ กรุณาตรวจสอบการตั้งค่าแล้วลองใหม่',
+            ),
+      ),
+      backgroundColor: const Color(0xFFDC2626),
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
 
 class OtherServicesPage extends StatefulWidget {
   const OtherServicesPage({super.key});
@@ -88,20 +154,21 @@ class _OtherServicesPageState extends State<OtherServicesPage> {
       },
     );
     if (picked != null) {
-      await ThailandAlertService.instance.setVisaExpiryDate(picked);
-      setState(() => _visaExpiryDate = picked);
+      final status = await ThailandAlertService.instance.setVisaExpiryDate(picked);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _l(
-                'Visa expiry date saved & 30d, 14d, 3d reminders scheduled!',
-                'ဗီဇာသက်တမ်းရက် သိမ်းဆည်းပြီး ၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက် သတိပေးချက်များ ပြင်ဆင်ပြီးပါပြီ။',
-                'บันทึกวันหมดอายุและตั้งเตือนแล้ว!',
-              ),
-            ),
-            backgroundColor: const Color(0xFF0F172A),
-            behavior: SnackBarBehavior.floating,
+        setState(() => _visaExpiryDate = picked);
+        _showThailandAlertFeedback(
+          context,
+          status: status,
+          successMessage: _l(
+            'Visa expiry date saved & 30d, 14d, 3d reminders scheduled!',
+            'ဗီဇာသက်တမ်းရက် သိမ်းဆည်းပြီး ၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက် သတိပေးချက်များ ပြင်ဆင်ပြီးပါပြီ။',
+            'บันทึกวันหมดอายุและตั้งเตือนแล้ว!',
+          ),
+          permissionDeniedMessage: _l(
+            'Date saved, but notifications are blocked. Enable them in Settings to receive reminders.',
+            'ရက်စွဲ သိမ်းပြီးပါပြီ။ သတိပေးချက် လက်ခံရန် ဖုန်း Settings တွင် Notification ဖွင့်ပေးပါ။',
+            'บันทึกวันที่แล้ว แต่การแจ้งเตือนถูกปิดอยู่ กรุณาเปิดในการตั้งค่า',
           ),
         );
       }
@@ -111,51 +178,45 @@ class _OtherServicesPageState extends State<OtherServicesPage> {
   Future<void> _toggleVisaReminder(bool val) async {
     AppHaptics.buttonTap();
     setState(() => _visaReminderEnabled = val);
-    await ThailandAlertService.instance.setVisaReminderEnabled(val);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            val
-                ? _l(
-                    'Visa expiry reminders active (30d, 14d, 3d)!',
-                    'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက်)။',
-                    'เปิดระบบแจ้งเตือนวันหมดอายุวีซ่าแล้ว!',
-                  )
-                : _l(
-                    'Visa expiry reminders turned off.',
-                    'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
-                    'ปิดการแจ้งเตือนแล้ว',
-                  ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    final status = await ThailandAlertService.instance.setVisaReminderEnabled(val);
+    if (!mounted) return;
+    if (val && status != ThailandAlertStatus.success) {
+      setState(() => _visaReminderEnabled = false);
     }
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: val
+          ? _l(
+              'Visa expiry reminders active (30d, 14d, 3d)!',
+              'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက်)။',
+              'เปิดระบบแจ้งเตือนวันหมดอายุวีซ่าแล้ว!',
+            )
+          : _l(
+              'Visa expiry reminders turned off.',
+              'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
+              'ปิดการแจ้งเตือนแล้ว',
+            ),
+    );
   }
 
   Future<void> _testVisaNotification() async {
     AppHaptics.buttonTap();
-    await ThailandAlertService.instance.sendTestNotification(
+    final status = await ThailandAlertService.instance.sendTestNotification(
       title: '🚨 ဗီဇာ/Work Permit စမ်းသပ်သတိပေးချက်',
       body: 'သင်၏ ဖုန်းတွင် ထိုင်းဗီဇာ သက်တမ်းကုန်ဆုံးမှု သတိပေးချက်များ အောင်မြင်စွာ ချိတ်ဆက်ပြီးပါပြီ။',
+      notificationId: ThailandAlertService.idVisaTest,
     );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _l(
-              'Test notification sent! Check your notification bar.',
-              'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ပါ။',
-              'ส่งการแจ้งเตือนทดสอบแล้ว!',
-            ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    if (!mounted) return;
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: _l(
+        'Test notification sent! Check your notification bar.',
+        'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ပါ။',
+        'ส่งการแจ้งเตือนทดสอบแล้ว!',
+      ),
+    );
   }
 
   @override
@@ -1522,8 +1583,20 @@ class _Tm47DetailModalSheetState extends State<_Tm47DetailModalSheet> {
 
     if (picked != null) {
       setState(() => _selectedDate = picked);
-      await Tm47Service.save(picked, _entryType);
+      final status = await Tm47Service.save(picked, _entryType);
       widget.onUpdated();
+      if (mounted && _reminderEnabled && status != ThailandAlertStatus.success) {
+        _showThailandAlertFeedback(
+          context,
+          status: status,
+          successMessage: '',
+          permissionDeniedMessage: _l(
+            '90-Day date saved, but notifications are blocked. Enable them in Settings to receive reminders.',
+            '90-Day ရက်စွဲ သိမ်းပြီးပါပြီ။ သတိပေးချက် လက်ခံရန် ဖုန်း Settings တွင် Notification ဖွင့်ပေးပါ။',
+            'บันทึกวันที่แล้ว แต่การแจ้งเตือนถูกปิดอยู่ กรุณาเปิดในการตั้งค่า',
+          ),
+        );
+      }
     }
   }
 
@@ -1537,51 +1610,48 @@ class _Tm47DetailModalSheetState extends State<_Tm47DetailModalSheet> {
   Future<void> _toggleReminder(bool val) async {
     AppHaptics.buttonTap();
     setState(() => _reminderEnabled = val);
-    await ThailandAlertService.instance.setTm47ReminderEnabled(val, baseDate: _selectedDate);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            val
-                ? _l(
-                    '90-Day auto-reminders active (15d, 7d, Due, Grace)!',
-                    '90-Day အလိုအလျောက် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၁၅ ရက်၊ ၇ ရက်၊ နောက်ဆုံးရက်၊ သက်ညှာခွင့်)။',
-                    'เปิดระบบแจ้งเตือน 90 วันอัตโนมัติแล้ว!',
-                  )
-                : _l(
-                    '90-Day reminders turned off.',
-                    '90-Day သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
-                    'ปิดการแจ้งเตือนแล้ว',
-                  ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    final status = await ThailandAlertService.instance.setTm47ReminderEnabled(
+      val,
+      baseDate: _selectedDate,
+    );
+    if (!mounted) return;
+    if (val && status != ThailandAlertStatus.success) {
+      setState(() => _reminderEnabled = false);
     }
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: val
+          ? _l(
+              '90-Day auto-reminders active (15d, 7d, Due, Grace)!',
+              '90-Day အလိုအလျောက် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၁၅ ရက်၊ ၇ ရက်၊ နောက်ဆုံးရက်၊ သက်ညှာခွင့်)။',
+              'เปิดระบบแจ้งเตือน 90 วันอัตโนมัติแล้ว!',
+            )
+          : _l(
+              '90-Day reminders turned off.',
+              '90-Day သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
+              'ปิดการแจ้งเตือนแล้ว',
+            ),
+    );
   }
 
   Future<void> _sendTestNotification() async {
     AppHaptics.buttonTap();
-    await ThailandAlertService.instance.sendTestNotification(
+    final status = await ThailandAlertService.instance.sendTestNotification(
       title: '🔔 90-Day (TM.47) စမ်းသပ်သတိပေးချက်',
       body: 'သင်၏ ဖုန်းတွင် 90-Day သတိပေးချက်များ အောင်မြင်စွာ ချိတ်ဆက်ပြီးပါပြီ။ သတ်မှတ်ရက်မတိုင်မီ အချိန်မီ သတိပေးသွားမည် ဖြစ်ပါသည်။',
+      notificationId: ThailandAlertService.idTm47Test,
     );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _l(
-              'Test notification sent! Check notification bar.',
-              'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ရှုပါ။',
-              'ส่งการแจ้งเตือนทดสอบแล้ว!',
-            ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    if (!mounted) return;
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: _l(
+        'Test notification sent! Check notification bar.',
+        'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ရှုပါ။',
+        'ส่งการแจ้งเตือนทดสอบแล้ว!',
+      ),
+    );
   }
 
   Future<void> _openExternal(String url) async {
@@ -2375,21 +2445,24 @@ class _VisaAlertDetailModalSheetState extends State<_VisaAlertDetailModalSheet> 
       },
     );
     if (picked != null) {
-      await ThailandAlertService.instance.setVisaExpiryDate(picked);
-      setState(() => _visaExpiryDate = picked);
+      final status = await ThailandAlertService.instance.setVisaExpiryDate(picked);
+      if (mounted) {
+        setState(() => _visaExpiryDate = picked);
+      }
       widget.onUpdated();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _l(
-                'Visa expiry date saved & 30d, 14d, 3d reminders scheduled!',
-                'ဗီဇာသက်တမ်းရက် သိမ်းဆည်းပြီး ၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက် သတိပေးချက်များ ပြင်ဆင်ပြီးပါပြီ။',
-                'บันทึกวันหมดอายุและตั้งเตือนแล้ว!',
-              ),
-            ),
-            backgroundColor: const Color(0xFF0F172A),
-            behavior: SnackBarBehavior.floating,
+        _showThailandAlertFeedback(
+          context,
+          status: status,
+          successMessage: _l(
+            'Visa expiry date saved & 30d, 14d, 3d reminders scheduled!',
+            'ဗီဇာသက်တမ်းရက် သိမ်းဆည်းပြီး ၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက် သတိပေးချက်များ ပြင်ဆင်ပြီးပါပြီ။',
+            'บันทึกวันหมดอายุและตั้งเตือนแล้ว!',
+          ),
+          permissionDeniedMessage: _l(
+            'Date saved, but notifications are blocked. Enable them in Settings to receive reminders.',
+            'ရက်စွဲ သိမ်းပြီးပါပြီ။ သတိပေးချက် လက်ခံရန် ဖုန်း Settings တွင် Notification ဖွင့်ပေးပါ။',
+            'บันทึกวันที่แล้ว แต่การแจ้งเตือนถูกปิดอยู่ กรุณาเปิดในการตั้งค่า',
           ),
         );
       }
@@ -2399,51 +2472,45 @@ class _VisaAlertDetailModalSheetState extends State<_VisaAlertDetailModalSheet> 
   Future<void> _toggleVisaReminder(bool val) async {
     AppHaptics.buttonTap();
     setState(() => _visaReminderEnabled = val);
-    await ThailandAlertService.instance.setVisaReminderEnabled(val);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            val
-                ? _l(
-                    'Visa expiry reminders active (30d, 14d, 3d)!',
-                    'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက်)။',
-                    'เปิดระบบแจ้งเตือนวันหมดอายุวีซ่าแล้ว!',
-                  )
-                : _l(
-                    'Visa expiry reminders turned off.',
-                    'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
-                    'ปิดการแจ้งเตือนแล้ว',
-                  ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    final status = await ThailandAlertService.instance.setVisaReminderEnabled(val);
+    if (!mounted) return;
+    if (val && status != ThailandAlertStatus.success) {
+      setState(() => _visaReminderEnabled = false);
     }
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: val
+          ? _l(
+              'Visa expiry reminders active (30d, 14d, 3d)!',
+              'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၃၀ ရက်၊ ၁၄ ရက်၊ ၃ ရက်)။',
+              'เปิดระบบแจ้งเตือนวันหมดอายุวีซ่าแล้ว!',
+            )
+          : _l(
+              'Visa expiry reminders turned off.',
+              'ဗီဇာသက်တမ်းကုန် သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
+              'ปิดการแจ้งเตือนแล้ว',
+            ),
+    );
   }
 
   Future<void> _sendTestNotification() async {
     AppHaptics.buttonTap();
-    await ThailandAlertService.instance.sendTestNotification(
+    final status = await ThailandAlertService.instance.sendTestNotification(
       title: '🚨 ဗီဇာ/Work Permit စမ်းသပ်သတိပေးချက်',
       body: 'သင်၏ ဖုန်းတွင် ထိုင်းဗီဇာ သက်တမ်းကုန်ဆုံးမှု သတိပေးချက်များ အောင်မြင်စွာ ချိတ်ဆက်ပြီးပါပြီ။',
+      notificationId: ThailandAlertService.idVisaTest,
     );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _l(
-              'Test notification sent! Check your notification bar.',
-              'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ပါ။',
-              'ส่งการแจ้งเตือนทดสอบแล้ว!',
-            ),
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    if (!mounted) return;
+    _showThailandAlertFeedback(
+      context,
+      status: status,
+      successMessage: _l(
+        'Test notification sent! Check your notification bar.',
+        'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ပါ။',
+        'ส่งการแจ้งเตือนทดสอบแล้ว!',
+      ),
+    );
   }
 
   IconData _getCategoryIcon(ThailandVisaCategory cat) {

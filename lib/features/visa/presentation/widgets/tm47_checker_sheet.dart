@@ -103,16 +103,19 @@ class Tm47Service {
     return 0;
   }
 
-  static Future<void> save(DateTime date, int type) async {
+  static Future<ThailandAlertStatus> save(DateTime date, int type) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(keyDate, date.millisecondsSinceEpoch);
       await prefs.setInt(keyType, type);
       final reminder = await ThailandAlertService.instance.isTm47ReminderEnabled();
       if (reminder) {
-        await ThailandAlertService.instance.scheduleTm47Notifications(date);
+        return await ThailandAlertService.instance.scheduleTm47Notifications(date);
       }
-    } catch (_) {}
+      return ThailandAlertStatus.success;
+    } catch (_) {
+      return ThailandAlertStatus.failed;
+    }
   }
 
   static Future<void> clear() async {

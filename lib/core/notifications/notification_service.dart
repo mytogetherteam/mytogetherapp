@@ -20,6 +20,7 @@ import '../../features/cart/data/active_order_state.dart';
 import 'package:mytogetherapp/features/chat/presentation/screens/chat_page.dart';
 import 'package:mytogetherapp/features/chat/presentation/widgets/in_app_chat_banner.dart';
 import 'package:mytogetherapp/features/social/presentation/screens/shared_post_page.dart';
+import 'package:mytogetherapp/features/visa/data/services/thailand_alert_service.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -154,6 +155,18 @@ class NotificationService {
       await _localNotifications
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
           ?.createNotificationChannel(callChannel);
+
+      const AndroidNotificationChannel complianceChannel = AndroidNotificationChannel(
+        ThailandAlertService.kChannelId,
+        ThailandAlertService.kChannelName,
+        description: ThailandAlertService.kChannelDesc,
+        importance: Importance.max,
+        playSound: true,
+        enableVibration: true,
+      );
+      await _localNotifications
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(complianceChannel);
     }
 
     // Permissions are now requested via MainNavigationScreen rationale modal
@@ -286,6 +299,7 @@ class NotificationService {
     }
 
     _isInitialized = true;
+    unawaited(ThailandAlertService.instance.rescheduleSavedReminders());
   }
 
   Future<void> requestPermission() async {
@@ -299,6 +313,18 @@ class NotificationService {
         provisional: false,
         sound: true,
       );
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await _localNotifications
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+      } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        await _localNotifications
+            .resolvePlatformSpecificImplementation<
+                IOSFlutterLocalNotificationsPlugin>()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      }
+      unawaited(ThailandAlertService.instance.rescheduleSavedReminders());
     } catch (e) {
       if (kDebugMode) debugPrint('notification_service.dart: ignored error: $e');
     }
@@ -461,6 +487,10 @@ class NotificationService {
       showWhen: true,
     );
     final DarwinNotificationDetails iOSPlatformChannelSpecifics = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBanner: true,
+      presentList: true,
+      presentBadge: true,
       presentSound: true,
       sound: isDelivered ? 'order_deliver.mp3' : (isOrderChange ? 'status_change.mp3' : 'normal_noti.mp3'),
     );
@@ -501,6 +531,8 @@ class NotificationService {
       );
       const darwinDetails = DarwinNotificationDetails(
         presentAlert: true,
+        presentBanner: true,
+        presentList: true,
         presentBadge: true,
         presentSound: true,
       );

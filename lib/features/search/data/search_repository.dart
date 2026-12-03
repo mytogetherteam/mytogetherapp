@@ -23,14 +23,10 @@ class SearchRepository {
   final ApiClient _apiClient = ApiClient();
 
   /// Shop delivery/open state must not sit in the 7-day response cache.
-  Options get _freshShopOptions => Options(
-        extra: {
-          '@dio_cache_interceptor@': CacheOptions(
-            store: MemCacheStore(),
-            policy: CachePolicy.refresh,
-          ),
-        },
-      );
+  Options get _freshShopOptions => const CacheOptions(
+        store: null,
+        policy: CachePolicy.refresh,
+      ).toOptions();
 
   bool get _isLoggedIn => AuthService().isLoggedIn;
 

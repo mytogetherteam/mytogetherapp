@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
+import 'package:mytogetherapp/core/localization/app_translations.dart';
 import 'food_scramble_game_sheet.dart';
 
 class FoodGameBanner extends StatelessWidget {
@@ -74,7 +75,7 @@ class FoodGameBanner extends StatelessWidget {
 
                             // Main Title - Single line, un-truncated
                             Text(
-                              'အစားအစာ စကားလုံးဆက်တမ်း',
+                              context.tr('food_game.banner_title'),
                               style: AppFonts.poppins(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w800,
@@ -88,7 +89,7 @@ class FoodGameBanner extends StatelessWidget {
 
                             // Subtitle
                             Text(
-                              'အော်ဒါစောင့်ဆိုင်းရင်း ဉာဏ်စမ်းပါ',
+                              context.tr('food_game.banner_subtitle'),
                               style: AppFonts.poppins(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w500,
@@ -122,7 +123,7 @@ class FoodGameBanner extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    'ကစားမည်',
+                                    context.tr('food_game.play_now'),
                                     style: AppFonts.poppins(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,

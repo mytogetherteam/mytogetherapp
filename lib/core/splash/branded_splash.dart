@@ -84,11 +84,11 @@ class _BrandedSplashGateState extends State<BrandedSplashGate>
     with TickerProviderStateMixin {
   late final bool _hasRemoteSplash;
 
-  bool _showDefaultSplash = true;
-  bool _defaultSplashVisible = true;
+  late bool _showDefaultSplash;
+  late bool _defaultSplashVisible;
 
-  bool _showRemoteSplash = false;
-  bool _remoteSplashVisible = false;
+  late bool _showRemoteSplash;
+  late bool _remoteSplashVisible;
 
   // Controllers for default animated splash
   late final AnimationController _mainAnimController;
@@ -112,17 +112,26 @@ class _BrandedSplashGateState extends State<BrandedSplashGate>
     super.initState();
     _hasRemoteSplash = BrandedSplash.hasSplash;
 
-    // 1. Main entrance animation timeline
+    // If API provided a remote splash banner, skip the animated default splash screen directly
+    _showDefaultSplash = !_hasRemoteSplash;
+    _defaultSplashVisible = !_hasRemoteSplash;
+    _showRemoteSplash = _hasRemoteSplash;
+    _remoteSplashVisible = _hasRemoteSplash;
+
+    // 1. Main entrance animation timeline (for default splash)
     _mainAnimController = AnimationController(
       vsync: this,
       duration: widget.minDisplay,
     );
 
-    // 2. Continuous breathing / floating loop
+    // 2. Continuous breathing / floating loop (only if default splash is active)
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
-    )..repeat();
+    );
+    if (_showDefaultSplash) {
+      _pulseController.repeat();
+    }
 
     // ── Logo: spring scale + subtle rotation + fade in ──
     _logoScaleAnimation = Tween<double>(begin: 0.15, end: 1.0).animate(
@@ -177,12 +186,20 @@ class _BrandedSplashGateState extends State<BrandedSplashGate>
       duration: const Duration(seconds: 10),
     );
 
-    // Start default animation on first frame and remove native splash
+    // Remove native splash and start the appropriate flow
     WidgetsBinding.instance.addPostFrameCallback((_) {
       FlutterNativeSplash.remove();
-      _mainAnimController.forward().then((_) {
-        _onDefaultSplashFinished();
-      });
+      if (_hasRemoteSplash) {
+        // Show remote splash directly without default splash
+        _remoteController.forward().then((_) {
+          _dismissRemoteSplash();
+        });
+      } else {
+        // Fall back to animated default splash screen
+        _mainAnimController.forward().then((_) {
+          _onDefaultSplashFinished();
+        });
+      }
     });
   }
 
@@ -203,16 +220,6 @@ class _BrandedSplashGateState extends State<BrandedSplashGate>
       setState(() {
         _showDefaultSplash = false;
       });
-
-      if (_hasRemoteSplash) {
-        setState(() {
-          _showRemoteSplash = true;
-          _remoteSplashVisible = true;
-        });
-        _remoteController.forward().then((_) {
-          _dismissRemoteSplash();
-        });
-      }
     });
   }
 

@@ -49,6 +49,8 @@ import '../../../home/data/shop_storage.dart';
 import '../../../../core/utils/image_utils.dart';
 import '../../data/cart_manager.dart';
 import '../../../../core/auth/auth_service.dart';
+import '../../../../core/network/media_url.dart';
+import '../../../auth/data/auth_remote_data_source.dart';
 import '../../../../core/presentation/widgets/app_dialog.dart';
 
 class OrderStatusPage extends StatefulWidget {
@@ -133,6 +135,14 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   BitmapDescriptor? _homeIcon;
   BitmapDescriptor? _shopIcon;
   BitmapDescriptor? _bikeIcon;
+  Offset _shopMarkerAnchor = const Offset(0.5, 1.0);
+  Offset _userMarkerAnchor = const Offset(0.5, 1.0);
+  String? _lastShopMarkerKey;
+  String? _lastUserMarkerKey;
+  bool _isRebuildingShopMarker = false;
+  bool _isRebuildingUserMarker = false;
+  String? _cachedGradientRouteKey;
+  Set<Polyline> _cachedGradientPolylines = {};
   LatLng? _animatedBikeLocation;
   double _bikeHeading = 0.0;
   Timer? _riderAnimTimer;
@@ -264,6 +274,26 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     }
   }
 
+  Future<void> _ensureUserProfile() async {
+    final auth = AuthService();
+    if (!auth.isLoggedIn) return;
+    final currentAvatar = auth.currentUser?.avatarUrl;
+    if (currentAvatar != null && currentAvatar.trim().isNotEmpty) return;
+
+    try {
+      final profile = await AuthRemoteDataSource().getUserProfile();
+      await auth.updateCurrentUser(profile);
+      if (mounted) {
+        setState(() {});
+        _rebuildUserMarker();
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('order_status_page.dart: _ensureUserProfile error: $e');
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -285,6 +315,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     _backendStatus = ActiveOrderState.instance.backendStatus;
     _fetchOrderWaitingBanner();
     _ensureShopLogo();
+    _ensureUserProfile();
 
     if ((widget.autoShowPaymentSheet || (_currentStatus == 1 && _isVerifiedShop)) &&
         _isVerifiedShop &&
@@ -320,10 +351,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     // Initial animation position based on starting status
     _animateToStatus(_currentStatus);
 
-    // Initialize WebView ONLY for unverified non-Lalamove external tracking URLs (e.g. Grab/Bolt).
-    // Lalamove / verified orders always render the native GoogleMap live tracking UI.
+    // Initialize WebView whenever a real Lalamove Share Link (or external tracking URL) is present
+    // so customer sees Lalamove's hosted real-time map with zero REST API polling.
     final state = ActiveOrderState.instance;
-    if (_currentStatus == 3 &&
+    if (_currentStatus >= 2 &&
         !_useNativeLiveMap &&
         state.deliveryTrackingUrl != null &&
         state.deliveryTrackingUrl!.isNotEmpty) {
@@ -339,14 +370,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       }
     });
 
-    // Zero-cost fallback GPS sync: when ON_THE_WAY for a Lalamove order, if WebSocket
-    // hasn't delivered a tick in >12s (e.g. cellular drop), poll our own backend endpoint
-    // which reads Lalamove's free Partner API so live rider movement never stalls.
-    _liveGpsFallbackTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+    // Lightweight DB-only reconciliation fallback if WebSocket drops (no Lalamove REST polling).
+    _liveGpsFallbackTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted || _currentStatus != 3 || !_isLalamoveOrder) return;
       final lastWs = _lastLiveWsAt;
       if (lastWs == null ||
-          DateTime.now().difference(lastWs) >= const Duration(seconds: 12)) {
+          DateTime.now().difference(lastWs) >= const Duration(seconds: 30)) {
         _reconcileWithBackend();
       }
     });
@@ -389,8 +418,9 @@ class _OrderStatusPageState extends State<OrderStatusPage>
             _updateMarkers();
           }
 
-          // Trigger WebView init ONLY for unverified non-Lalamove external tracking URLs
-          if (_currentStatus == 3 &&
+          // Trigger WebView init once when Lalamove Share Link (or external tracking URL) arrives.
+          // Share Link is portable and self-updating — fetch once per order/link.
+          if (_currentStatus >= 2 &&
               !_useNativeLiveMap &&
               state.deliveryTrackingUrl != null &&
               state.deliveryTrackingUrl!.isNotEmpty &&
@@ -501,10 +531,28 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       return;
     }
 
+    final isLalamoveShare = url.toLowerCase().contains('lalamove');
     _webController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageFinished: (_) {
+            if (isLalamoveShare && _webController != null) {
+              // Cleanly minimize floating branding/download banners so the live map stays focused
+              _webController!.runJavaScript('''
+                (function() {
+                  try {
+                    var style = document.createElement('style');
+                    style.innerHTML = [
+                      '[class*="download-banner"], [class*="DownloadBanner"], [class*="app-banner"], [class*="AppBanner"] { display: none !important; }',
+                      'header, [class*="Header"], [class*="floating-btn"], [class*="FloatingButton"] { display: none !important; }'
+                    ].join(' ');
+                    document.head.appendChild(style);
+                  } catch (e) {}
+                })();
+              ''').catchError((_) {});
+            }
+          },
           onWebResourceError: (error) {
             if (mounted) {
               setState(() => _webViewError = true);
@@ -538,7 +586,16 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     _ensureShopLogo();
     final state = ActiveOrderState.instance;
     final status = state.orderStatus;
-    setState(() => _currentStatus = status.clamp(1, 4));
+    setState(() {
+      _currentStatus = status.clamp(1, 4);
+      if (_currentStatus >= 2 &&
+          !_useNativeLiveMap &&
+          state.deliveryTrackingUrl != null &&
+          state.deliveryTrackingUrl!.isNotEmpty &&
+          state.deliveryTrackingUrl != _lastInitedUrl) {
+        _initWebView(state.deliveryTrackingUrl!);
+      }
+    });
     _checkRiderNearAlert();
 
     await _fetchRouteIfNeeded();
@@ -607,29 +664,111 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
+  static final Dio _publicImageDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 6),
+      responseType: ResponseType.bytes,
+      followRedirects: true,
+      headers: {'Accept': 'image/*, */*'},
+    ),
+  );
+
   Future<ui.Image?> _loadNetworkImage(String url) async {
     final cleanUrl = url.trim();
-    if (cleanUrl.isEmpty || (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
+    if (cleanUrl.isEmpty ||
+        (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://'))) {
       return null;
     }
+
+    // 1. Prefer CachedNetworkImageProvider (uses Flutter's shared disk cache
+    // and clean HTTP without AuthInterceptor's Bearer token, which S3 rejects).
     try {
-      final response = await ApiClient().dio.get<List<int>>(
-        cleanUrl,
-        options: Options(
-          responseType: ResponseType.bytes,
-          sendTimeout: const Duration(seconds: 5),
-          receiveTimeout: const Duration(seconds: 5),
-        ),
+      final completer = Completer<ui.Image?>();
+      final provider = CachedNetworkImageProvider(cleanUrl);
+      final stream = provider.resolve(const ImageConfiguration());
+      late ImageStreamListener listener;
+      listener = ImageStreamListener(
+        (ImageInfo info, bool _) {
+          if (!completer.isCompleted) {
+            completer.complete(info.image);
+          }
+          stream.removeListener(listener);
+        },
+        onError: (Object error, StackTrace? stackTrace) {
+          if (!completer.isCompleted) {
+            completer.complete(null);
+          }
+          stream.removeListener(listener);
+        },
       );
+      stream.addListener(listener);
+      final cachedImg = await completer.future
+          .timeout(const Duration(seconds: 6), onTimeout: () {
+        stream.removeListener(listener);
+        return null;
+      });
+      if (cachedImg != null) return cachedImg;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint(
+          'order_status_page.dart: CachedNetworkImageProvider failed for $cleanUrl: $e',
+        );
+      }
+    }
+
+    // 2. Clean standalone Dio fallback (NO AuthInterceptor / NO Bearer header)
+    try {
+      final response = await _publicImageDio.get<List<int>>(cleanUrl);
       final bytes = response.data;
       if (bytes == null || bytes.isEmpty) return null;
-      final codec = await ui.instantiateImageCodec(Uint8List.fromList(bytes));
+      final codec = await ui.instantiateImageCodec(
+        Uint8List.fromList(bytes),
+        targetWidth: 160,
+      );
       final frame = await codec.getNextFrame();
       return frame.image;
     } catch (e) {
-      if (kDebugMode) debugPrint('order_status_page.dart: _loadNetworkImage failed for $cleanUrl: $e');
+      if (kDebugMode) {
+        debugPrint(
+          'order_status_page.dart: _loadNetworkImage fallback failed for $cleanUrl: $e',
+        );
+      }
       return null;
     }
+  }
+
+  /// Resolves a raw image path/URL and attempts both CDN/S3 (`FileUrlUtil`)
+  /// and backend media base (`resolveMediaUrl`) if needed.
+  Future<ui.Image?> _loadResolvedImage(String? rawValue) async {
+    if (rawValue == null || rawValue.trim().isEmpty) return null;
+    final trimmed = rawValue.trim();
+
+    if (trimmed.startsWith('assets/')) {
+      try {
+        final byteData = await rootBundle.load(trimmed);
+        final codec = await ui.instantiateImageCodec(
+          byteData.buffer.asUint8List(),
+          targetWidth: 160,
+        );
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final primaryUrl = FileUrlUtil.resolve(trimmed);
+    if (primaryUrl.isNotEmpty) {
+      final img = await _loadNetworkImage(primaryUrl);
+      if (img != null) return img;
+    }
+
+    final fallbackUrl = resolveMediaUrl(trimmed);
+    if (fallbackUrl.isNotEmpty && fallbackUrl != primaryUrl) {
+      return await _loadNetworkImage(fallbackUrl);
+    }
+    return null;
   }
 
   void _paintCircularImage(
@@ -665,7 +804,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   Future<BitmapDescriptor> _createBikeMarker() async {
     try {
       final byteData = await rootBundle.load('assets/images/delivery_bike_top.png');
-      const double logicalSize = 48.0;
+      const double logicalSize = 50.0;
       const double pixelRatio = 2.5;
       final int pixelSize = (logicalSize * pixelRatio).round();
 
@@ -714,19 +853,37 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
   Future<BitmapDescriptor> _buildShopMarker() async {
     final state = ActiveOrderState.instance;
-    final rawLogo = state.logoPath ?? state.shopLogo ?? state.shopImageUrl;
-    final logoUrl = (rawLogo != null && rawLogo.trim().isNotEmpty)
-        ? FileUrlUtil.resolve(rawLogo.trim())
-        : null;
+    final order = state.getOrder(widget.orderId ?? state.orderId);
+    String? rawLogo = state.logoPath ??
+        state.shopLogo ??
+        state.shopImageUrl ??
+        order?.logoPath ??
+        order?.shopLogo ??
+        order?.shopImageUrl;
+
+    // Immediate cached shop lookup if ActiveOrderState hasn't populated logo yet
+    if (rawLogo == null || rawLogo.trim().isEmpty) {
+      final rawShopId = state.restaurantId ?? state.shopId ?? order?.shopId;
+      final cleanId = rawShopId?.replaceAll(RegExp(r'[^0-9]'), '') ?? '';
+      final id = int.tryParse(cleanId);
+      if (id != null && id > 0) {
+        try {
+          final cachedShop = await ShopStorage.getShop(id);
+          if (cachedShop != null) {
+            rawLogo = ShopImageResolver.resolveShopAvatarFromJson(cachedShop) ??
+                cachedShop['logoUrl']?.toString() ??
+                cachedShop['coverUrl']?.toString();
+          }
+        } catch (_) {}
+      }
+    }
+
     final shopName = state.displayShopName.isNotEmpty
         ? state.displayShopName
         : 'Restaurant';
+    _lastShopMarkerKey = '$shopName|${rawLogo?.trim() ?? ''}';
 
-    ui.Image? logoImage;
-    if (logoUrl != null && logoUrl.isNotEmpty) {
-      logoImage = await _loadNetworkImage(logoUrl);
-    }
-
+    final logoImage = await _loadResolvedImage(rawLogo);
     return _drawShopBubbleMarker(name: shopName, logoImage: logoImage);
   }
 
@@ -739,90 +896,71 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final canvas = Canvas(recorder);
     canvas.scale(pixelRatio, pixelRatio);
 
-    const double boxHeight = 32.0;
-    const double pointerWidth = 10.0;
-    const double pointerHeight = 6.0;
-    const double dotRadius = 2.5;
-    const double logoSize = 22.0;
-    const double paddingH = 8.0;
-    const double gap = 6.0;
-    const double maxTextWidth = 120.0;
+    const double margin = 6.0;
+    const double boxHeight = 36.0;
+    const double logoSize = 26.0;
+    const double leftPad = 6.0;
+    const double rightPad = 12.0;
+    const double gap = 7.0;
+    const double maxTextWidth = 152.0;
+    const double dotGap = 5.0;
+    const double dotOuterRadius = 7.5;
+    const double dotInnerRadius = 5.0;
 
     final textPainter = TextPainter(
       text: TextSpan(
         text: name,
         style: AppFonts.poppins(
-          fontSize: 11.5,
+          fontSize: 12.0,
           fontWeight: FontWeight.w700,
           color: const Color(0xFF0F172A),
         ),
       ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '…',
+      ellipsis: '...',
     )..layout(maxWidth: maxTextWidth);
 
-    final double contentWidth = logoSize + gap + textPainter.width;
-    final double boxWidth = contentWidth + paddingH * 2;
-    final double totalW = boxWidth;
-    final double totalH = boxHeight + pointerHeight + (dotRadius * 2) + 2.0;
+    final double boxWidth = leftPad + logoSize + gap + textPainter.width + rightPad;
+    final double totalW = boxWidth + margin * 2;
+    final double dotCenterY = margin + boxHeight + dotGap + dotOuterRadius;
+    final double totalH = dotCenterY + dotOuterRadius + margin;
     final double centerX = totalW / 2;
 
-    // Shadow for pill
+    // 1. Pill Card with soft unclipped shadow & vibrant pink border
+    final pillRect = Rect.fromLTWH(margin, margin, boxWidth, boxHeight);
     final pillRRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, boxWidth, boxHeight),
-      const Radius.circular(16),
+      pillRect,
+      const Radius.circular(boxHeight / 2),
     );
     canvas.drawRRect(
-      pillRRect.shift(const Offset(0, 2)),
+      pillRRect.shift(const Offset(0, 2.5)),
       Paint()
         ..color = Colors.black.withValues(alpha: 0.16)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
     );
-
-    // Pill fill: Clean white background
     canvas.drawRRect(pillRRect, Paint()..color = Colors.white);
-
-    // Pill border: App primary coral
     canvas.drawRRect(
       pillRRect,
       Paint()
-        ..color = const Color(0xFFE11D48)
+        ..color = AppColors.primary
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.6,
     );
 
-    // Pointer tail
-    final pointerPath = Path()
-      ..moveTo(centerX - pointerWidth / 2, boxHeight - 0.5)
-      ..lineTo(centerX + pointerWidth / 2, boxHeight - 0.5)
-      ..lineTo(centerX, boxHeight + pointerHeight)
-      ..close();
-    canvas.drawPath(pointerPath, Paint()..color = const Color(0xFFE11D48));
-
-    // Pin dot at bottom
-    canvas.drawCircle(
-      Offset(centerX, boxHeight + pointerHeight + dotRadius),
-      dotRadius,
-      Paint()..color = const Color(0xFFE11D48),
+    // 2. Shop logo circle inside pill (left)
+    final logoCenter = Offset(
+      margin + leftPad + logoSize / 2,
+      margin + boxHeight / 2,
     );
-    canvas.drawCircle(
-      Offset(centerX, boxHeight + pointerHeight + dotRadius),
-      dotRadius - 1.2,
-      Paint()..color = Colors.white,
-    );
-
-    // Draw shop logo or initial
-    final logoCenter = Offset(paddingH + logoSize / 2, boxHeight / 2);
     if (logoImage != null) {
       canvas.drawCircle(
         logoCenter,
-        logoSize / 2 + 0.5,
+        logoSize / 2 + 0.6,
         Paint()..color = const Color(0xFFE2E8F0),
       );
       _paintCircularImage(canvas, logoImage, logoCenter, logoSize / 2);
     } else {
-      // Fallback: Gradient circle with first letter
       final paint = Paint()
         ..shader = AppColors.primaryGradient.createShader(
           Rect.fromCircle(center: logoCenter, radius: logoSize / 2),
@@ -833,7 +971,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         text: TextSpan(
           text: initial,
           style: const TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w800,
             color: Colors.white,
           ),
@@ -842,15 +980,39 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       )..layout();
       initialPainter.paint(
         canvas,
-        Offset(logoCenter.dx - initialPainter.width / 2, logoCenter.dy - initialPainter.height / 2),
+        Offset(
+          logoCenter.dx - initialPainter.width / 2,
+          logoCenter.dy - initialPainter.height / 2,
+        ),
       );
     }
 
-    // Text (Shop Name)
+    // 3. Shop Name text
     textPainter.paint(
       canvas,
-      Offset(paddingH + logoSize + gap, (boxHeight - textPainter.height) / 2),
+      Offset(
+        margin + leftPad + logoSize + gap,
+        margin + (boxHeight - textPainter.height) / 2,
+      ),
     );
+
+    // 4. Clean white-ringed pink anchor dot sitting directly on the route start
+    final dotCenter = Offset(centerX, dotCenterY);
+    canvas.drawCircle(
+      dotCenter.translate(0, 1.5),
+      dotOuterRadius,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.22)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0),
+    );
+    canvas.drawCircle(dotCenter, dotOuterRadius, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      dotCenter,
+      dotInnerRadius,
+      Paint()..color = AppColors.primary,
+    );
+
+    _shopMarkerAnchor = Offset(0.5, (dotCenterY / totalH).clamp(0.0, 1.0));
 
     final finalW = (totalW * pixelRatio).ceil();
     final finalH = (totalH * pixelRatio).ceil();
@@ -870,20 +1032,17 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   Future<BitmapDescriptor> _buildUserMarker() async {
     final currentUser = AuthService().currentUser;
     final rawAvatar = currentUser?.avatarUrl;
-    final avatarUrl = (rawAvatar != null && rawAvatar.trim().isNotEmpty)
-        ? FileUrlUtil.resolve(rawAvatar.trim())
-        : null;
-    final userName = (currentUser?.fullName != null && currentUser!.fullName.trim().isNotEmpty)
+    final userName = (currentUser?.fullName != null &&
+            currentUser!.fullName.trim().isNotEmpty)
         ? currentUser.fullName.trim()
-        : (currentUser?.username != null && currentUser!.username.trim().isNotEmpty
+        : (currentUser?.username != null &&
+                currentUser!.username.trim().isNotEmpty
             ? currentUser.username.trim()
             : 'Customer');
 
-    ui.Image? userImage;
-    if (avatarUrl != null && avatarUrl.isNotEmpty) {
-      userImage = await _loadNetworkImage(avatarUrl);
-    }
+    _lastUserMarkerKey = '$userName|${rawAvatar?.trim() ?? ''}';
 
+    final userImage = await _loadResolvedImage(rawAvatar);
     return _drawUserMarker(userName: userName, userImage: userImage);
   }
 
@@ -896,11 +1055,17 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final canvas = Canvas(recorder);
     canvas.scale(pixelRatio, pixelRatio);
 
-    const double pillHeight = 20.0;
-    const double avatarRadius = 16.0;
-    const double dotRadius = 2.5;
-    const double maxTextWidth = 110.0;
-    const double spacing = 3.0;
+    const Color emerald = Color(0xFF10B981);
+    const double margin = 6.0;
+    const double pillHeight = 26.0;
+    const double pillToAvatarGap = 4.0;
+    const double avatarRadius = 21.0;
+    const double avatarRing = 3.0;
+    const double avatarHalo = 5.0;
+    const double avatarToDotGap = 4.0;
+    const double dotOuterRadius = 7.5;
+    const double dotInnerRadius = 5.0;
+    const double maxTextWidth = 115.0;
 
     final displayName = userName.isNotEmpty ? userName : 'Customer';
     final textPainter = TextPainter(
@@ -908,12 +1073,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         children: [
           const TextSpan(
             text: '📍 ',
-            style: TextStyle(fontSize: 10),
+            style: TextStyle(fontSize: 11.5),
           ),
           TextSpan(
             text: displayName,
             style: AppFonts.poppins(
-              fontSize: 10.5,
+              fontSize: 12.0,
               fontWeight: FontWeight.w700,
               color: const Color(0xFF0F172A),
             ),
@@ -922,72 +1087,92 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '…',
+      ellipsis: '...',
     )..layout(maxWidth: maxTextWidth);
 
-    final double pillWidth = textPainter.width + 14.0;
-    final double avatarDiameter = avatarRadius * 2;
-    final double totalW = math.max(pillWidth, avatarDiameter + 12.0);
-    final double totalH = pillHeight + spacing + avatarDiameter + spacing + (dotRadius * 2) + 2.0;
+    final double pillWidth = textPainter.width + 20.0;
+    final double avatarOuterDiameter = (avatarRadius + avatarHalo) * 2;
+    final double contentW = math.max(pillWidth, avatarOuterDiameter);
+    final double totalW = contentW + margin * 2;
     final double centerX = totalW / 2;
 
-    // 1. Top Pill: [ 📍 Name ]
+    final double pillTop = margin;
+    final double avatarCenterY =
+        pillTop + pillHeight + pillToAvatarGap + avatarRadius + avatarRing;
+    final double dotCenterY =
+        avatarCenterY + avatarRadius + avatarRing + avatarToDotGap + dotOuterRadius;
+    final double totalH = dotCenterY + dotOuterRadius + margin;
+
+    // 1. Top Pill: [ 📍 Name ] with crisp emerald border
     final pillRRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
-        center: Offset(centerX, pillHeight / 2),
+        center: Offset(centerX, pillTop + pillHeight / 2),
         width: pillWidth,
         height: pillHeight,
       ),
-      const Radius.circular(10),
+      const Radius.circular(pillHeight / 2),
     );
     canvas.drawRRect(
-      pillRRect.shift(const Offset(0, 1.5)),
+      pillRRect.shift(const Offset(0, 2.0)),
       Paint()
-        ..color = Colors.black.withValues(alpha: 0.14)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+        ..color = Colors.black.withValues(alpha: 0.15)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
     );
     canvas.drawRRect(pillRRect, Paint()..color = Colors.white);
     canvas.drawRRect(
       pillRRect,
       Paint()
-        ..color = const Color(0xFFE11D48) // App primary coral
+        ..color = emerald
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
+        ..strokeWidth = 1.4,
     );
     textPainter.paint(
       canvas,
-      Offset(centerX - textPainter.width / 2, (pillHeight - textPainter.height) / 2),
+      Offset(
+        centerX - textPainter.width / 2,
+        pillTop + (pillHeight - textPainter.height) / 2,
+      ),
     );
 
-    // 2. Avatar Circle (Brand Primary Gradient & White Ring)
-    final avatarCenter = Offset(centerX, pillHeight + spacing + avatarRadius);
+    // 2. Customer Avatar Circle (soft emerald halo + crisp white ring)
+    final avatarCenter = Offset(centerX, avatarCenterY);
     canvas.drawCircle(
-      avatarCenter.translate(0, 2),
-      avatarRadius,
+      avatarCenter,
+      avatarRadius + avatarHalo,
+      Paint()
+        ..color = emerald.withValues(alpha: 0.18)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+    );
+    canvas.drawCircle(
+      avatarCenter.translate(0, 2.0),
+      avatarRadius + avatarRing,
       Paint()
         ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
     );
     canvas.drawCircle(
       avatarCenter,
-      avatarRadius + 2,
+      avatarRadius + avatarRing,
       Paint()..color = Colors.white,
     );
     canvas.drawCircle(
       avatarCenter,
-      avatarRadius + 2,
+      avatarRadius + avatarRing,
       Paint()
-        ..color = const Color(0xFFE11D48) // App primary coral
+        ..color = emerald.withValues(alpha: 0.55)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
+        ..strokeWidth = 1.2,
     );
 
     if (userImage != null) {
       _paintCircularImage(canvas, userImage, avatarCenter, avatarRadius);
     } else {
-      // Fallback: stylish initial avatar with AppColors.primaryGradient
       final avatarPaint = Paint()
-        ..shader = AppColors.primaryGradient.createShader(
+        ..shader = const LinearGradient(
+          colors: [Color(0xFF10B981), Color(0xFF059669)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ).createShader(
           Rect.fromCircle(center: avatarCenter, radius: avatarRadius),
         );
       canvas.drawCircle(avatarCenter, avatarRadius, avatarPaint);
@@ -997,7 +1182,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         text: TextSpan(
           text: initial,
           style: const TextStyle(
-            fontSize: 15,
+            fontSize: 17,
             fontWeight: FontWeight.w800,
             color: Colors.white,
           ),
@@ -1006,14 +1191,26 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       )..layout();
       initialPainter.paint(
         canvas,
-        Offset(avatarCenter.dx - initialPainter.width / 2, avatarCenter.dy - initialPainter.height / 2),
+        Offset(
+          avatarCenter.dx - initialPainter.width / 2,
+          avatarCenter.dy - initialPainter.height / 2,
+        ),
       );
     }
 
-    // 3. Pin dot at the bottom with primary coral
-    final dotCenter = Offset(centerX, totalH - dotRadius - 1);
-    canvas.drawCircle(dotCenter, dotRadius, Paint()..color = const Color(0xFFE11D48));
-    canvas.drawCircle(dotCenter, dotRadius - 1.2, Paint()..color = Colors.white);
+    // 3. Emerald anchor dot sitting directly on the route end
+    final dotCenter = Offset(centerX, dotCenterY);
+    canvas.drawCircle(
+      dotCenter.translate(0, 1.5),
+      dotOuterRadius,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.22)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0),
+    );
+    canvas.drawCircle(dotCenter, dotOuterRadius, Paint()..color = Colors.white);
+    canvas.drawCircle(dotCenter, dotInnerRadius, Paint()..color = emerald);
+
+    _userMarkerAnchor = Offset(0.5, (dotCenterY / totalH).clamp(0.0, 1.0));
 
     final finalW = (totalW * pixelRatio).ceil();
     final finalH = (totalH * pixelRatio).ceil();
@@ -1031,22 +1228,34 @@ class _OrderStatusPageState extends State<OrderStatusPage>
   }
 
   Future<void> _rebuildShopMarker() async {
-    final icon = await _buildShopMarker();
-    if (mounted) {
-      setState(() {
-        _shopIcon = icon;
-      });
-      _updateMarkers();
+    if (_isRebuildingShopMarker) return;
+    _isRebuildingShopMarker = true;
+    try {
+      final icon = await _buildShopMarker();
+      if (mounted) {
+        setState(() {
+          _shopIcon = icon;
+        });
+        _updateMarkers();
+      }
+    } finally {
+      _isRebuildingShopMarker = false;
     }
   }
 
   Future<void> _rebuildUserMarker() async {
-    final icon = await _buildUserMarker();
-    if (mounted) {
-      setState(() {
-        _homeIcon = icon;
-      });
-      _updateMarkers();
+    if (_isRebuildingUserMarker) return;
+    _isRebuildingUserMarker = true;
+    try {
+      final icon = await _buildUserMarker();
+      if (mounted) {
+        setState(() {
+          _homeIcon = icon;
+        });
+        _updateMarkers();
+      }
+    } finally {
+      _isRebuildingUserMarker = false;
     }
   }
 
@@ -1539,11 +1748,183 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     });
   }
 
+  LatLng _pointAtRouteDistance(
+    List<LatLng> points,
+    List<double> cumDist,
+    double targetDist,
+  ) {
+    if (targetDist <= 0) return points.first;
+    if (targetDist >= cumDist.last) return points.last;
+    for (int i = 0; i < cumDist.length - 1; i++) {
+      if (targetDist >= cumDist[i] && targetDist <= cumDist[i + 1]) {
+        final segLen = cumDist[i + 1] - cumDist[i];
+        final frac = segLen > 0 ? (targetDist - cumDist[i]) / segLen : 0.0;
+        return LatLng(
+          points[i].latitude + (points[i + 1].latitude - points[i].latitude) * frac,
+          points[i].longitude + (points[i + 1].longitude - points[i].longitude) * frac,
+        );
+      }
+    }
+    return points.last;
+  }
+
+  /// Builds a smooth Shop-App-style Pink -> Coral-Orange gradient route with
+  /// a soft translucent outer glow halo, cached by route geometry so 50ms bike
+  /// glide animation ticks incur zero rebuild overhead.
+  Set<Polyline> _buildGradientRoutePolylines(List<LatLng> points) {
+    if (points.length < 2) return const {};
+
+    final mid = points[points.length ~/ 2];
+    final key =
+        '${points.length}|${points.first.latitude.toStringAsFixed(5)},${points.first.longitude.toStringAsFixed(5)}|'
+        '${mid.latitude.toStringAsFixed(5)},${mid.longitude.toStringAsFixed(5)}|'
+        '${points.last.latitude.toStringAsFixed(5)},${points.last.longitude.toStringAsFixed(5)}';
+    if (_cachedGradientRouteKey == key && _cachedGradientPolylines.isNotEmpty) {
+      return _cachedGradientPolylines;
+    }
+
+    final cumDist = <double>[0.0];
+    double total = 0.0;
+    for (int i = 1; i < points.length; i++) {
+      final dLat = points[i].latitude - points[i - 1].latitude;
+      final dLng = points[i].longitude - points[i - 1].longitude;
+      total += math.sqrt(dLat * dLat + dLng * dLng);
+      cumDist.add(total);
+    }
+
+    final result = <Polyline>{};
+    if (total <= 1e-9) {
+      result.add(
+        Polyline(
+          polylineId: const PolylineId('route_glow_0'),
+          points: points,
+          color: AppColors.primary.withValues(alpha: 0.24),
+          width: 11,
+          zIndex: 1,
+          jointType: JointType.round,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+        ),
+      );
+      result.add(
+        Polyline(
+          polylineId: const PolylineId('route_core_0'),
+          points: points,
+          color: AppColors.primary,
+          width: 5,
+          zIndex: 2,
+          jointType: JointType.round,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+        ),
+      );
+      _cachedGradientRouteKey = key;
+      _cachedGradientPolylines = result;
+      return result;
+    }
+
+    const int segmentCount = 12;
+    for (int k = 0; k < segmentCount; k++) {
+      final startD = total * (k / segmentCount);
+      final endD = total * ((k + 1) / segmentCount);
+      final segPts = <LatLng>[
+        _pointAtRouteDistance(points, cumDist, startD),
+      ];
+      for (int i = 1; i < points.length - 1; i++) {
+        if (cumDist[i] > startD && cumDist[i] < endD) {
+          segPts.add(points[i]);
+        }
+      }
+      segPts.add(_pointAtRouteDistance(points, cumDist, endD));
+
+      final t = (k + 0.5) / segmentCount;
+      final segColor =
+          Color.lerp(AppColors.primary, AppColors.secondary, t) ??
+              AppColors.primary;
+
+      // Soft outer glow casing
+      result.add(
+        Polyline(
+          polylineId: PolylineId('route_glow_$k'),
+          points: segPts,
+          color: segColor.withValues(alpha: 0.25),
+          width: 11,
+          zIndex: 1,
+          jointType: JointType.round,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+        ),
+      );
+
+      // Crisp gradient route core
+      result.add(
+        Polyline(
+          polylineId: PolylineId('route_core_$k'),
+          points: segPts,
+          color: segColor,
+          width: 5,
+          zIndex: 2,
+          jointType: JointType.round,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+        ),
+      );
+    }
+
+    _cachedGradientRouteKey = key;
+    _cachedGradientPolylines = result;
+    return result;
+  }
+
+  String _localizeDuration(BuildContext context, String raw) {
+    final normalized = TimeFormatter.normalizeDisplay(raw);
+    final minsUnit = context.tr('order_status.mins_unit');
+    return normalized.replaceAllMapped(
+      RegExp(r'\b(mins?|minutes?)\b', caseSensitive: false),
+      (_) => minsUnit,
+    );
+  }
+
   void _updateMarkers() {
     final state = ActiveOrderState.instance;
     final sets = <Marker>{};
 
-    // 1. Restaurant Marker
+    // Reactively rebuild shop/user markers if real logo or avatar arrived after initState
+    final currentOrder = state.getOrder(widget.orderId ?? state.orderId);
+    final latestShopLogo = (state.logoPath ??
+            state.shopLogo ??
+            state.shopImageUrl ??
+            currentOrder?.logoPath ??
+            currentOrder?.shopLogo ??
+            currentOrder?.shopImageUrl ??
+            '')
+        .trim();
+    final latestShopName =
+        state.displayShopName.isNotEmpty ? state.displayShopName : 'Restaurant';
+    final expectedShopKey = '$latestShopName|$latestShopLogo';
+    if (_lastShopMarkerKey != null &&
+        _lastShopMarkerKey != expectedShopKey &&
+        !_isRebuildingShopMarker) {
+      _rebuildShopMarker();
+    }
+
+    final currentUser = AuthService().currentUser;
+    final latestUserAvatar = (currentUser?.avatarUrl ?? '').trim();
+    final latestUserName = (currentUser?.fullName != null &&
+            currentUser!.fullName.trim().isNotEmpty)
+        ? currentUser.fullName.trim()
+        : (currentUser?.username != null &&
+                currentUser!.username.trim().isNotEmpty
+            ? currentUser.username.trim()
+            : 'Customer');
+    final expectedUserKey = '$latestUserName|$latestUserAvatar';
+    if (_lastUserMarkerKey != null &&
+        _lastUserMarkerKey != expectedUserKey &&
+        !_isRebuildingUserMarker) {
+      _rebuildUserMarker();
+    }
+
+    // 1. Restaurant Marker (Shop App style: pill with logo + pink anchor dot)
     final shopPos = state.restaurantLatLng ?? _resolveShopLatLng();
     if (shopPos != null && shopPos.latitude != 0) {
       sets.add(
@@ -1551,7 +1932,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           markerId: const MarkerId('restaurant'),
           position: shopPos,
           icon: _shopIcon ?? BitmapDescriptor.defaultMarker,
-          anchor: const Offset(0.5, 1.0),
+          anchor: _shopMarkerAnchor,
           zIndexInt: 5,
           infoWindow: InfoWindow(
             title: state.displayShopName.isNotEmpty ? state.displayShopName : 'Restaurant',
@@ -1560,7 +1941,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       );
     }
 
-    // 2. User Destination Marker
+    // 2. User Destination Marker (Shop App style: emerald name pill + circular avatar + emerald anchor dot)
     final userPos = state.userLocation ?? _resolveUserLatLng();
     if (userPos != null && userPos.latitude != 0) {
       sets.add(
@@ -1568,10 +1949,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           markerId: const MarkerId('user'),
           position: userPos,
           icon: _homeIcon ?? BitmapDescriptor.defaultMarker,
-          anchor: const Offset(0.5, 1.0),
+          anchor: _userMarkerAnchor,
           zIndexInt: 5,
           infoWindow: InfoWindow(
-            title: 'Your Delivery Location',
+            title: context.tr('order_status.your_delivery_location'),
             snippet: state.deliveryAddress,
           ),
         ),
@@ -1605,9 +1986,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       );
     }
 
-    // 4. Polylines — Split live road route at the rider's current position when ON_THE_WAY
-    // so the remaining route to the customer shrinks smoothly in real time ($0.00 local math).
-    final polySet = <Polyline>{};
+    // 4. Polylines — Continuous Shop-App-style Pink -> Coral-Orange gradient route with soft outer glow
+    Set<Polyline> polySet = const {};
     final activeRoute = (_liveRiderRouteOverride != null &&
             _liveRiderRouteOverride!.length >= 2)
         ? _liveRiderRouteOverride!
@@ -1621,61 +2001,16 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           riderPos.latitude != 0) {
         final proj = _projectPointOnRoute(activeRoute, riderPos);
         if (proj != null && proj.distanceMeters <= 250) {
-          if (proj.completed.length >= 2 && _liveRiderRouteOverride == null) {
-            polySet.add(
-              Polyline(
-                polylineId: const PolylineId('route_completed'),
-                points: proj.completed,
-                color: const Color(0xFFCBD5E1),
-                width: 4,
-                jointType: JointType.round,
-                startCap: Cap.roundCap,
-                endCap: Cap.roundCap,
-              ),
-            );
-          }
-          if (proj.remaining.length >= 2) {
-            final remainingPts = [riderPos, ...proj.remaining.skip(1)];
-            polySet.add(
-              Polyline(
-                polylineId: const PolylineId('route'),
-                points: remainingPts,
-                color: AppColors.primary,
-                width: 5,
-                jointType: JointType.round,
-                startCap: Cap.roundCap,
-                endCap: Cap.roundCap,
-              ),
-            );
-          }
+          polySet = _buildGradientRoutePolylines(activeRoute);
         } else {
-          // Rider is off the initial polyline: draw active route from rider to customer until OSRM reroute returns
-          polySet.add(
-            Polyline(
-              polylineId: const PolylineId('route'),
-              points: userPos != null && userPos.latitude != 0
-                  ? [riderPos, userPos]
-                  : activeRoute,
-              color: AppColors.primary,
-              width: 5,
-              jointType: JointType.round,
-              startCap: Cap.roundCap,
-              endCap: Cap.roundCap,
-            ),
-          );
+          // Rider deviated off initial polyline: connect live rider to customer until OSRM reroute returns
+          final offRoutePts = (userPos != null && userPos.latitude != 0)
+              ? [riderPos, userPos]
+              : activeRoute;
+          polySet = _buildGradientRoutePolylines(offRoutePts);
         }
       } else {
-        polySet.add(
-          Polyline(
-            polylineId: const PolylineId('route'),
-            points: activeRoute,
-            color: AppColors.primary,
-            width: 5,
-            jointType: JointType.round,
-            startCap: Cap.roundCap,
-            endCap: Cap.roundCap,
-          ),
-        );
+        polySet = _buildGradientRoutePolylines(activeRoute);
       }
     }
 
@@ -1929,9 +2264,21 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         url.contains('lalamove');
   }
 
-  /// Native GoogleMap UI is always used for verified shops and any Lalamove delivery order.
-  /// Unverified shops pasting Grab/Bolt external links keep their existing WebView flow untouched.
-  bool get _useNativeLiveMap => _isVerifiedShop || _isLalamoveOrder;
+  bool get _hasValidLalamoveShareLink {
+    final state = ActiveOrderState.instance;
+    final order = state.getOrder(widget.orderId ?? state.orderId);
+    final raw = (order?.deliveryTrackingUrl ?? state.deliveryTrackingUrl ?? '').trim();
+    final lower = raw.toLowerCase();
+    return raw.isNotEmpty &&
+        (lower.startsWith('https://') || lower.startsWith('http://')) &&
+        lower.contains('lalamove');
+  }
+
+  /// Prefer Lalamove's real-time hosted Share Link WebView whenever available
+  /// (zero GetOrderDetails/GetDriverDetails polling; portable self-updating map).
+  /// Falls back to native GoogleMap before a shareLink is issued or if WebView errors.
+  bool get _useNativeLiveMap =>
+      !_hasValidLalamoveShareLink && (_isVerifiedShop || _isLalamoveOrder);
 
   bool get _isPaymentVerified {
     final upper = _backendStatus?.toUpperCase();
@@ -2155,7 +2502,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                           border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
                         ),
                         child: Text(
-                          '🛵 ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ ($_deliveryRemainingMinutes mins အတွင်း ရောက်ပါမည်)',
+                          context.trArgs(
+                            'order_status.rider_nearby_banner',
+                            {'mins': '$_deliveryRemainingMinutes'},
+                          ),
                           style: AppFonts.poppins(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -2168,7 +2518,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             state.deliveryTrackingUrl == null ||
                             state.deliveryTrackingUrl!.trim().isEmpty))
                       GradientText(
-                        '${context.tr('order_status.est_waiting_time')}: ~$_deliveryRemainingMinutes mins',
+                        '${context.tr('order_status.est_waiting_time')}: ~$_deliveryRemainingMinutes ${context.tr('order_status.mins_unit')}',
                         style: AppFonts.poppins(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -2176,7 +2526,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       )
                     else if (state.hasPrepTimeEstimate)
                       GradientText(
-                        '${context.tr('order_status.est_waiting_time')}: ${TimeFormatter.normalizeDisplay(state.estimatedTime!)}',
+                        '${context.tr('order_status.est_waiting_time')}: ${_localizeDuration(context, state.estimatedTime!)}',
                         style: AppFonts.poppins(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -2215,7 +2565,9 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   if (_currentStatus != -1) ...[
 
               
-              if (state.isFlexibleDelivery && !state.isAwaitingShopConfirmation) ...[
+              if (state.isFlexibleDelivery &&
+                  !state.isAwaitingShopConfirmation &&
+                  !state.isCodPayment) ...[
                 const SizedBox(height: 16),
                 FlexibleDeliveryNote(
                   estimatedFee:
@@ -2333,7 +2685,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                       ),
                                       const SizedBox(height: 12),
                                       Text(
-                                        'Tracking view unavailable',
+                                        context.tr('order_status.tracking_unavailable'),
                                         style: AppFonts.poppins(
                                           color: Colors.grey[600],
                                           fontSize: 13,
@@ -2382,7 +2734,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              'Track Order with ${state.displayDeliveryProvider}',
+                              context.trArgs(
+                                'order_status.track_with_provider',
+                                {'provider': state.displayDeliveryProvider},
+                              ),
                               style: AppFonts.poppins(
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white,
@@ -2397,207 +2752,6 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 );
               })(),
             ),
-
-            // Rider Info Card (Shown for verified shops when status >= 3 or when Lalamove rider is assigned during READY_FOR_PICKUP)
-            if ((_currentStatus >= 3 ||
-                    (_currentStatus == 2 &&
-                        state.riderName != null &&
-                        state.riderName!.trim().isNotEmpty)) &&
-                _isVerifiedShop &&
-                !state.isPickupFulfillment) ...[
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey.withValues(alpha: 0.12)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_isVerifiedShop)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                gradient: AppColors.primaryGradient,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(PhosphorIcons.moped, color: Colors.white, size: 12),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    state.displayDeliveryProvider,
-                                    style: AppFonts.poppins(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      Row(
-                        children: [
-                          ClipOval(
-                            child: Container(
-                              width: 46,
-                              height: 46,
-                              color: Colors.grey[100],
-                              child: state.riderProfileUrl != null && state.riderProfileUrl!.isNotEmpty
-                                  ? CachedNetworkImage(
-                                      memCacheWidth: 132,
-                                      fadeInDuration: Duration.zero,
-                                      fadeOutDuration: Duration.zero,
-                                      imageUrl: FileUrlUtil.resolve(state.riderProfileUrl!),
-                                      width: 46,
-                                      height: 46,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (context, url, error) => const Icon(
-                                        Icons.person,
-                                        size: 24,
-                                        color: Colors.grey,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.person,
-                                      size: 24,
-                                      color: Colors.grey,
-                                    ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ShaderMask(
-                                  shaderCallback: (bounds) => AppColors.primaryGradient.createShader(bounds),
-                                  child: Text(
-                                    (state.riderName != null && state.riderName!.trim().isNotEmpty)
-                                        ? state.riderName!
-                                        : 'Assigning ${state.displayDeliveryProvider} Courier...',
-                                    style: AppFonts.poppins(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white, // required for ShaderMask
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    if (state.riderPhone != null && state.riderPhone!.trim().isNotEmpty) ...[
-                                      Text(
-                                        'Phone: ',
-                                        style: AppFonts.poppins(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.black87,
-                                        ),
-                                      ),
-                                      Text(
-                                        state.riderPhone!,
-                                        style: AppFonts.poppins(
-                                          fontSize: 12,
-                                          color: Colors.black54,
-                                        ),
-                                      ),
-                                    ],
-                                    if (state.riderVehicleNumber != null && state.riderVehicleNumber!.trim().isNotEmpty) ...[
-                                      if (state.riderPhone != null && state.riderPhone!.trim().isNotEmpty)
-                                        Text('  •  ', style: TextStyle(color: Colors.grey[400])),
-                                      Text(
-                                        state.riderVehicleNumber!,
-                                        style: AppFonts.poppins(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500,
-                                          color: Colors.black54,
-                                        ),
-                                      ),
-                                    ],
-                                    if (state.riderName == null && _isVerifiedShop)
-                                      Text(
-                                        'Connecting with nearby rider...',
-                                        style: AppFonts.poppins(
-                                          fontSize: 11,
-                                          color: Colors.grey[500],
-                                          fontStyle: FontStyle.italic,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (state.riderName != null &&
-                                    state.riderName!.trim().isNotEmpty &&
-                                    _currentStatus == 2 &&
-                                    _isVerifiedShop) ...[
-                                  const SizedBox(height: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFECFDF5),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: const Color(0xFFA7F3D0),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '🛵 ပို့ဆောင်သူ ဆိုင်သို့ ရောက်ရှိနေပြီး သင့်အော်ဒါ ထုပ်ပိုးမှုကို စောင့်ဆိုင်းနေပါသည်',
-                                      style: AppFonts.poppins(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF065F46),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          if (state.riderPhone != null && state.riderPhone!.trim().isNotEmpty) ...[
-                            GestureDetector(
-                              onTap: () => _callRider(state.riderPhone),
-                              child: Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary.withValues(alpha: 0.12),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  PhosphorIcons.phoneCallFill,
-                                  color: AppColors.primary,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
 
             if (_currentStatus == -1) ...[
               Container(
@@ -2702,40 +2856,63 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                 vertical: 4.5,
                               ),
                               decoration: BoxDecoration(
-                                color: state.isCodPayment ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
+                                gradient: state.isCodPayment
+                                    ? const LinearGradient(
+                                        colors: [
+                                          Color(0xFFFFF1F5),
+                                          Color(0xFFFFF4EE),
+                                        ],
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                      )
+                                    : null,
+                                color: state.isCodPayment
+                                    ? null
+                                    : const Color(0xFFF8FAFC),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
-                                  color: state.isCodPayment ? const Color(0xFFA7F3D0) : const Color(0xFFE2E8F0),
+                                  color: state.isCodPayment
+                                      ? AppColors.primary.withValues(alpha: 0.28)
+                                      : const Color(0xFFE2E8F0),
                                   width: 1,
                                 ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    state.isCodPayment
-                                        ? PhosphorIcons.money
-                                        : (state.getOrder(state.orderId)?.preferredOmiseMethod == 'TRUEMONEY' ||
-                                                (state.paymentMethod?.toUpperCase().contains('TRUEMONEY') ?? false))
-                                            ? PhosphorIcons.wallet
-                                            : PhosphorIcons.qrCode,
-                                    size: 15,
-                                    color: state.isCodPayment ? const Color(0xFF059669) : const Color(0xFF1E3A8A),
-                                  ),
+                                  state.isCodPayment
+                                      ? const GradientIcon(
+                                          icon: PhosphorIcons.money,
+                                          size: 15,
+                                        )
+                                      : Icon(
+                                          (state.getOrder(state.orderId)?.preferredOmiseMethod == 'TRUEMONEY' ||
+                                                  (state.paymentMethod?.toUpperCase().contains('TRUEMONEY') ?? false))
+                                              ? PhosphorIcons.wallet
+                                              : PhosphorIcons.qrCode,
+                                          size: 15,
+                                          color: const Color(0xFF1E3A8A),
+                                        ),
                                   const SizedBox(width: 5),
-                                  Text(
-                                    state.isCodPayment
-                                        ? 'Cash on Delivery'
-                                        : (state.getOrder(state.orderId)?.preferredOmiseMethod == 'TRUEMONEY' ||
-                                                (state.paymentMethod?.toUpperCase().contains('TRUEMONEY') ?? false))
-                                            ? 'TrueMoney Wallet'
-                                            : context.tr('order_status.qr_promptpay'),
-                                    style: AppFonts.poppins(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: state.isCodPayment ? const Color(0xFF065F46) : const Color(0xFF1E293B),
-                                    ),
-                                  ),
+                                  state.isCodPayment
+                                      ? GradientText(
+                                          context.tr('payment.cod_title'),
+                                          style: AppFonts.poppins(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        )
+                                      : Text(
+                                          (state.getOrder(state.orderId)?.preferredOmiseMethod == 'TRUEMONEY' ||
+                                                  (state.paymentMethod?.toUpperCase().contains('TRUEMONEY') ?? false))
+                                              ? context.tr('payment.truemoney_title')
+                                              : context.tr('order_status.qr_promptpay'),
+                                          style: AppFonts.poppins(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFF1E293B),
+                                          ),
+                                        ),
                                 ],
                               ),
                             ),
@@ -3028,7 +3205,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                   (state.deliveryFee == 0);
                               return _buildSummaryRow(
                                 context.tr('order_status.delivery_fee'),
-                                isFree ? 'FREE' : (state.displayDeliveryFee ?? state.deliveryFee!.toFormattedPrice()),
+                                isFree ? context.tr('common.free').toUpperCase() : (state.displayDeliveryFee ?? state.deliveryFee!.toFormattedPrice()),
                                 valueWidget: isFree
                                     ? Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -3038,7 +3215,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                           border: Border.all(color: const Color(0xFFBBF7D0), width: 1),
                                         ),
                                         child: Text(
-                                          'FREE',
+                                          context.tr('common.free').toUpperCase(),
                                           style: AppFonts.poppins(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w800,
@@ -3072,173 +3249,6 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               ),
             ),
             const SizedBox(height: 16),
-
-            // Delivery Info Card
-            if (!state.isPickupFulfillment &&
-                _currentStatus != -1 &&
-                (_currentStatus >= 3 ||
-                    (state.riderName != null && state.riderName!.isNotEmpty)))
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 16,
-                      spreadRadius: 0,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Header row: bike icon + title
-                    Row(
-                      children: [
-                        Image.asset(
-                          'assets/images/delivery_bike.png',
-                          width: 40,
-                          height: 40,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          context.tr('order_status.delivery_info'),
-                          style: AppFonts.poppins(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 25),
-                    // Route: restaurant -> destination with dotted line
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Left: icons + dotted line
-                          Column(
-                            children: [
-                              Container(
-                                width: 15,
-                                height: 15,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFF4A90E2),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              Expanded(
-                                child: CustomPaint(
-                                  painter: _DottedLinePainter(),
-                                  child: const SizedBox(width: 2),
-                                ),
-                              ),
-                              const GradientIcon(
-                                icon: Icons.location_on,
-                                size: 22,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(width: 14),
-                          // Right: Info (either Cancelled or Route text)
-                          Expanded(
-                            child:
-                                _currentStatus == -1 &&
-                                    state.cancelReason != null
-                                ? Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        context.tr('order_status.cancelled'),
-                                        style: AppFonts.poppins(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.red,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        state.cancelReason!,
-                                        style: AppFonts.poppins(
-                                          fontSize: 14,
-                                          color: Colors.grey[600],
-                                        ),
-                                      ),
-                                    ],
-                                  )
-                                : Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      // Restaurant row
-                                      Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          VerifiedRestaurantNameRow(
-                                            name: storeName,
-                                            isVerified: state.isVerified,
-                                            style: AppFonts.poppins(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                            badgeSize: MyTogetherVerifiedBadge.cardSize,
-                                          ),
-                                          if (state.restaurantAddress != null &&
-                                              state
-                                                  .restaurantAddress!
-                                                  .isNotEmpty)
-                                            Text(
-                                              state.restaurantAddress!,
-                                              style: AppFonts.poppins(
-                                                fontSize: 12,
-                                                color: Colors.grey[500],
-                                              ),
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 40),
-                                      // Destination row
-                                      Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            (state.deliveryAddress != null &&
-                                                    state
-                                                        .deliveryAddress!
-                                                        .isNotEmpty)
-                                                ? state.deliveryAddress!
-                                                : context.tr(
-                                                    'food.my_location',
-                                                  ),
-                                            style: AppFonts.poppins(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                            maxLines: 3,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 20),
 
             // Reorder/Cancel Actions
             if (_currentStatus == -1)
@@ -3318,9 +3328,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 margin: const EdgeInsets.only(bottom: 14),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(20),
-                  color: const Color(0xFFECFDF5),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFFFF1F5), Color(0xFFFFF5F0)],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
                   border: Border.all(
-                    color: const Color(0xFFA7F3D0),
+                    color: AppColors.primary.withValues(alpha: 0.24),
                     width: 1.2,
                   ),
                 ),
@@ -3331,8 +3345,15 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       width: 44,
                       height: 44,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10B981),
+                        gradient: AppColors.primaryGradient,
                         borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.primary.withValues(alpha: 0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
                       child: const Center(
                         child: Icon(
@@ -3349,23 +3370,24 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                         children: [
                           Row(
                             children: [
-                              Text(
-                                'Cash on Delivery (COD)',
-                                style: AppFonts.poppins(
-                                  color: const Color(0xFF065F46),
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
+                              Flexible(
+                                child: GradientText(
+                                  context.tr('payment.cod_title'),
+                                  style: AppFonts.poppins(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF059669),
+                                  gradient: AppColors.primaryGradient,
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  'ငွေသား',
+                                  context.tr('payment.cod_badge'),
                                   style: AppFonts.poppins(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
@@ -3377,9 +3399,16 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'ပို့ဆောင်သူ ရောက်ရှိချိန်တွင် ငွေသား ฿${(ActiveOrderState.instance.totalAmount ?? (widget.foodTotal + widget.deliveryFee)).toStringAsFixed(0)} အတိ ပေးချေပေးပါရန်',
+                            context.trArgs(
+                              'order_status.cod_prepare_exact',
+                              {
+                                'amount': (ActiveOrderState.instance.totalAmount ??
+                                        (widget.foodTotal + widget.deliveryFee))
+                                    .toStringAsFixed(0),
+                              },
+                            ),
                             style: AppFonts.poppins(
-                              color: const Color(0xFF047857),
+                              color: const Color(0xFF475569),
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
                             ),
@@ -3498,7 +3527,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                           children: [
                                             Flexible(
                                               child: Text(
-                                                'ငွေပေးချေရန်',
+                                                context.tr('order_status.pay_now_title'),
                                                 style: AppFonts.poppins(
                                                   color: Colors.white,
                                                   fontSize: 14,
@@ -3520,7 +3549,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                                 borderRadius: BorderRadius.circular(6),
                                               ),
                                               child: Text(
-                                                'PAY NOW',
+                                                context.tr('order_status.pay_now_badge'),
                                                 style: AppFonts.poppins(
                                                   color: Colors.white,
                                                   fontSize: 9,
@@ -3535,7 +3564,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                         Text(
                                           _isVerifiedShop
                                               ? 'PromptPay • TrueMoney • Slip'
-                                              : 'Bank Transfer • ငွေလွှဲစလစ်တင်ရန်',
+                                              : context.tr('order_status.pay_bank_transfer'),
                                           style: AppFonts.poppins(
                                             color: Colors.white.withValues(alpha: 0.92),
                                             fontSize: 11,
@@ -3870,11 +3899,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     NotificationService().showRiderNearbyNotification(
       orderId: orderId,
       title: isCod && payableTotal > 0
-          ? 'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ! ငွေသား ฿$amountStr အသင့်ပြင်ထားပေးပါ 🛵💵'
-          : 'ပို့ဆောင်သူ သင့်အနီးသို့ ရောက်ရှိနေပါပြီ 🛵',
+          ? context.trArgs('order_status.rider_nearby_noti_title_cod', {'amount': amountStr})
+          : context.tr('order_status.rider_nearby_noti_title'),
       body: isCod && payableTotal > 0
-          ? 'သင့်ထံသို့ $mins မိနစ်ခန့်အတွင်း ရောက်ရှိပါတော့မည်။ ပို့ဆောင်သူအား ပေးချေရန် ငွေသား ฿$amountStr အတိ အသင့်ပြင်ထားပေးပါရန်။'
-          : 'သင့်တည်နေရာသို့ မကြာမီ ($mins မိနစ်ခန့်အတွင်း) ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
+          ? context.trArgs('order_status.rider_nearby_noti_body_cod', {'mins': '$mins', 'amount': amountStr})
+          : context.trArgs('order_status.rider_nearby_noti_body', {'mins': '$mins'}),
     );
 
     // Automatically open Big-Screen COD Cash Payment Alert Modal for COD orders
@@ -3917,12 +3946,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(28),
                     border: Border.all(
-                      color: const Color(0xFF10B981),
+                      color: AppColors.primary,
                       width: 2.2,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.28),
+                        color: AppColors.primary.withValues(alpha: 0.25),
                         blurRadius: 32,
                         offset: const Offset(0, 12),
                       ),
@@ -3949,7 +3978,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ (~$mins မိနစ်)',
+                              dialogContext.trArgs(
+                                'order_status.rider_nearby_modal_pill',
+                                {'mins': '$mins'},
+                              ),
                               style: AppFonts.poppins(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -3961,7 +3993,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'ပို့ဆောင်သူအား ပေးချေရမည့် ငွေသား',
+                        dialogContext.tr('order_status.cod_modal_title'),
                         textAlign: TextAlign.center,
                         style: AppFonts.poppins(
                           fontSize: 16,
@@ -3971,7 +4003,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'ยอดเงินสดที่ต้องชำระให้ไรเดอร์ (Cash on Delivery)',
+                        dialogContext.tr('order_status.cod_modal_subtitle'),
                         textAlign: TextAlign.center,
                         style: AppFonts.poppins(
                           fontSize: 12,
@@ -3987,13 +4019,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
-                            colors: [Color(0xFFECFDF5), Color(0xFFD1FAE5)],
+                            colors: [Color(0xFFFFF1F5), Color(0xFFFFF1EB)],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
                           borderRadius: BorderRadius.circular(22),
                           border: Border.all(
-                            color: const Color(0xFF34D399),
+                            color: AppColors.primary.withValues(alpha: 0.35),
                             width: 1.6,
                           ),
                         ),
@@ -4002,11 +4034,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF059669),
+                                gradient: AppColors.primaryGradient,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                'CASH ON DELIVERY • ငွေသားဖြင့် ပေးချေရန်',
+                                dialogContext.tr('order_status.cod_modal_pill'),
                                 style: AppFonts.poppins(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
@@ -4018,23 +4050,22 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             const SizedBox(height: 8),
                             FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text(
+                              child: GradientText(
                                 '฿${totalAmount.toStringAsFixed(0)}',
                                 style: AppFonts.poppins(
                                   fontSize: 54,
                                   fontWeight: FontWeight.w900,
-                                  color: const Color(0xFF065F46),
                                   height: 1.1,
                                 ),
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'ထိုင်းဘတ် (THB) • ชำระด้วยเงินสด',
+                              dialogContext.tr('order_status.cod_modal_currency'),
                               style: AppFonts.poppins(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFF047857),
+                                color: AppColors.primary,
                               ),
                             ),
                           ],
@@ -4056,7 +4087,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'အစားအသောက်တန်ဖိုး (Food)',
+                                  dialogContext.tr('order_status.food_total'),
                                   style: AppFonts.poppins(
                                     fontSize: 12,
                                     color: const Color(0xFF64748B),
@@ -4078,7 +4109,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'ပို့ဆောင်ခ (Delivery Fee)',
+                                  dialogContext.tr('order_status.delivery_fee'),
                                   style: AppFonts.poppins(
                                     fontSize: 12,
                                     color: const Color(0xFF64748B),
@@ -4104,7 +4135,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    'ပို့ဆောင်သူ (Rider)',
+                                    dialogContext.tr('order_status.delivery_rider'),
                                     style: AppFonts.poppins(
                                       fontSize: 11.5,
                                       color: const Color(0xFF64748B),
@@ -4132,7 +4163,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'ပို့ဆောင်သူ ရောက်ရှိလာပါက ဤမျက်နှာပြင်ကို ပြသ၍ ငွေသား ฿${totalAmount.toStringAsFixed(0)} အတိ ပေးချေနိုင်ပါသည်။',
+                        dialogContext.trArgs(
+                          'order_status.cod_modal_hint',
+                          {'amount': totalAmount.toStringAsFixed(0)},
+                        ),
                         textAlign: TextAlign.center,
                         style: AppFonts.poppins(
                           fontSize: 11.5,
@@ -4141,31 +4175,31 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                         ),
                       ),
                       const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
+                      PrimaryGradientButton(
                         height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                          icon: const Icon(
-                            Icons.check_circle_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                          label: Text(
-                            'ငွေသား ฿${totalAmount.toStringAsFixed(0)} အသင့်ပြင်ထားပါပြီ',
-                            style: AppFonts.poppins(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+                        borderRadius: BorderRadius.circular(16),
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.check_circle_rounded,
                               color: Colors.white,
+                              size: 20,
                             ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF059669),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                            const SizedBox(width: 8),
+                            Text(
+                              dialogContext.trArgs(
+                                'order_status.cod_modal_ready_btn',
+                                {'amount': totalAmount.toStringAsFixed(0)},
+                              ),
+                              style: AppFonts.poppins(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
-                            elevation: 0,
-                          ),
+                          ],
                         ),
                       ),
                     ],
@@ -4189,10 +4223,19 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isCod ? const Color(0xFFECFDF5) : Colors.white,
+        gradient: isCod
+            ? const LinearGradient(
+                colors: [Color(0xFFFFF1F5), Color(0xFFFFF5F0)],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              )
+            : null,
+        color: isCod ? null : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isCod ? const Color(0xFF34D399) : const Color(0xFFE2E8F0),
+          color: isCod
+              ? AppColors.primary.withValues(alpha: 0.32)
+              : const Color(0xFFE2E8F0),
           width: isCod ? 1.4 : 1.0,
         ),
         boxShadow: [
@@ -4239,7 +4282,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       children: [
                         Flexible(
                           child: Text(
-                            'ပို့ဆောင်သူ အနီးသို့ ရောက်ရှိနေပါပြီ!',
+                            context.tr('order_status.rider_nearby_title'),
                             style: AppFonts.poppins(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -4256,7 +4299,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                             border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
                           ),
                           child: Text(
-                            '<$mins mins',
+                            '<$mins ${context.tr('order_status.mins_unit')}',
                             style: AppFonts.poppins(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -4269,12 +4312,15 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     const SizedBox(height: 3),
                     Text(
                       isCod && payableTotal > 0
-                          ? 'ပို့ဆောင်သူအား ပေးချေရန် ငွေသား ฿${payableTotal.toStringAsFixed(0)} အတိ အသင့်ပြင်ထားပေးပါရန်။'
-                          : 'သင့်တည်နေရာသို့ မကြာမီ ရောက်ရှိပါတော့မည်။ ကျေးဇူးပြု၍ အော်ဒါလက်ခံရန် အဆင်သင့်ရှိပေးပါ။',
+                          ? context.trArgs(
+                              'order_status.rider_nearby_body_cod',
+                              {'amount': payableTotal.toStringAsFixed(0)},
+                            )
+                          : context.tr('order_status.rider_nearby_body'),
                       style: AppFonts.poppins(
                         fontSize: 12,
                         fontWeight: isCod ? FontWeight.w600 : FontWeight.w400,
-                        color: isCod ? const Color(0xFF065F46) : const Color(0xFF64748B),
+                        color: isCod ? const Color(0xFF334155) : const Color(0xFF64748B),
                         height: 1.4,
                       ),
                     ),
@@ -4289,22 +4335,26 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               width: double.infinity,
               child: OutlinedButton.icon(
                 onPressed: () => _showCodNearbyBigScreenModal(payableTotal),
-                icon: const Icon(
-                  PhosphorIconsFill.money,
+                icon: const GradientIcon(
+                  icon: PhosphorIconsFill.money,
                   size: 16,
-                  color: Color(0xFF059669),
                 ),
-                label: Text(
-                  'ပေးချေရမည့် ငွေသား ฿${payableTotal.toStringAsFixed(0)} မျက်နှာပြင်အပြည့်ကြည့်ရန်',
+                label: GradientText(
+                  context.trArgs(
+                    'order_status.cod_view_fullscreen',
+                    {'amount': payableTotal.toStringAsFixed(0)},
+                  ),
                   style: AppFonts.poppins(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF065F46),
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
                   backgroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
+                  side: BorderSide(
+                    color: AppColors.primary.withValues(alpha: 0.45),
+                    width: 1.2,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -4852,7 +4902,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'Live Tracking',
+                            context.tr('order_status.live_tracking'),
                             style: AppFonts.poppins(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -5274,7 +5324,9 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  _currentStatus == 4 ? 'ARRIVED' : 'ON THE WAY',
+                  _currentStatus == 4
+                      ? context.tr('order_status.badge_arrived')
+                      : context.tr('order_status.badge_on_the_way'),
                   style: AppFonts.poppins(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -5289,25 +5341,30 @@ class _OrderStatusPageState extends State<OrderStatusPage>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
               decoration: BoxDecoration(
-                color: const Color(0xFFECFDF5),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFFFF1F5), Color(0xFFFFF4EE)],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFA7F3D0), width: 1),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.28),
+                  width: 1,
+                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    PhosphorIconsFill.money,
-                    color: Color(0xFF059669),
+                  const GradientIcon(
+                    icon: PhosphorIconsFill.money,
                     size: 14,
                   ),
                   const SizedBox(width: 5),
-                  Text(
-                    'COD • ฿${total.toStringAsFixed(0)}',
+                  GradientText(
+                    '${context.tr('payment.cod_badge')} • ฿${total.toStringAsFixed(0)}',
                     style: AppFonts.poppins(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: const Color(0xFF065F46),
                     ),
                   ),
                 ],
@@ -5322,8 +5379,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         _currentStatus == 4
             ? context.tr('order_status.arrived')
             : (_isRiderNearby
-                ? 'ပို့ဆောင်သူ သင့်အနီးသို့ ရောက်ရှိပါတော့မည် 🛵'
-                : 'ပို့ဆောင်နေပါပြီ ခဏနော် ...'),
+                ? context.tr('order_status.rider_arriving_soon')
+                : context.tr('order_status.on_the_way_heading')),
         style: AppFonts.poppins(
           fontSize: 18.5,
           fontWeight: FontWeight.w800,
@@ -5357,12 +5414,17 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   ),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  '$_deliveryRemainingMinutes mins အတွင်း ရောက်ပါမည် (အနီးသို့ ရောက်ရှိနေပါပြီ)',
-                  style: AppFonts.poppins(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF334155),
+                Flexible(
+                  child: Text(
+                    context.trArgs(
+                      'order_status.rider_nearby_sub',
+                      {'mins': '$_deliveryRemainingMinutes'},
+                    ),
+                    style: AppFonts.poppins(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF334155),
+                    ),
                   ),
                 ),
               ],
@@ -5383,7 +5445,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 shaderCallback: (bounds) =>
                     AppColors.primaryGradient.createShader(bounds),
                 child: Text(
-                  '~$_deliveryRemainingMinutes mins',
+                  '~$_deliveryRemainingMinutes ${context.tr('order_status.mins_unit')}',
                   style: AppFonts.poppins(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
@@ -5440,7 +5502,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   child: Container(
                     width: 48,
                     height: 48,
-                    color: const Color(0xFFF1F5F9),
+                    color: const Color(0xFFFFF7ED),
                     child: (state.riderProfileUrl != null &&
                             state.riderProfileUrl!.isNotEmpty)
                         ? CachedNetworkImage(
@@ -5453,16 +5515,20 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                   size: 14),
                             ),
                             errorWidget: (context, url, error) =>
-                                const Icon(
-                              Icons.sports_motorsports_rounded,
-                              color: Color(0xFF94A3B8),
-                              size: 26,
+                                Padding(
+                              padding: const EdgeInsets.all(5),
+                              child: Image.asset(
+                                'assets/images/delivery_bike.png',
+                                fit: BoxFit.contain,
+                              ),
                             ),
                           )
-                        : const Icon(
-                            Icons.sports_motorsports_rounded,
-                            color: Color(0xFF94A3B8),
-                            size: 26,
+                        : Padding(
+                            padding: const EdgeInsets.all(5),
+                            child: Image.asset(
+                              'assets/images/delivery_bike.png',
+                              fit: BoxFit.contain,
+                            ),
                           ),
                   ),
                 ),
@@ -5499,7 +5565,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                           (state.riderName != null &&
                                   state.riderName!.trim().isNotEmpty)
                               ? state.riderName!
-                              : '${state.displayDeliveryProvider} Driver',
+                              : context.trArgs(
+                                  'order_status.provider_driver',
+                                  {'provider': state.displayDeliveryProvider},
+                                ),
                           style: AppFonts.poppins(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
@@ -5530,10 +5599,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                               ? state.riderVehicleNumber!
                               : ((state.riderPhone != null &&
                                       state.riderPhone!.trim().isNotEmpty)
-                                  ? 'Motorcycle'
+                                  ? context.tr('order_status.motorcycle')
                                   : (state.isOwnFleetDelivery
-                                      ? 'Own Fleet Delivery'
-                                      : 'Lalamove Delivery')),
+                                      ? context.tr('order_status.own_fleet_delivery')
+                                      : 'Lalamove')),
                           style: AppFonts.poppins(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
@@ -5597,10 +5666,14 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFECFDF5),
+              gradient: const LinearGradient(
+                colors: [Color(0xFFFFF1F5), Color(0xFFFFF5F0)],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: const Color(0xFFA7F3D0),
+                color: AppColors.primary.withValues(alpha: 0.24),
                 width: 1.2,
               ),
             ),
@@ -5610,8 +5683,15 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF10B981),
+                    gradient: AppColors.primaryGradient,
                     borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.25),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
                   ),
                   child: const Center(
                     child: Icon(
@@ -5628,23 +5708,24 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     children: [
                       Row(
                         children: [
-                          Text(
-                            'Cash on Delivery (COD)',
-                            style: AppFonts.poppins(
-                              color: const Color(0xFF065F46),
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
+                          Flexible(
+                            child: GradientText(
+                              context.tr('payment.cod_title'),
+                              style: AppFonts.poppins(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF059669),
+                              gradient: AppColors.primaryGradient,
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              'ငွေသား',
+                              context.tr('payment.cod_badge'),
                               style: AppFonts.poppins(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -5656,9 +5737,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'ပို့ဆောင်သူ ရောက်ရှိချိန်တွင် ငွေသား ฿${total.toStringAsFixed(0)} အတိ ပေးချေပေးပါရန်',
+                        context.trArgs(
+                          'order_status.cod_prepare_exact',
+                          {'amount': total.toStringAsFixed(0)},
+                        ),
                         style: AppFonts.poppins(
-                          color: const Color(0xFF047857),
+                          color: const Color(0xFF475569),
                           fontSize: 11.5,
                           fontWeight: FontWeight.w500,
                         ),
@@ -5672,23 +5756,23 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF6EE7B7)),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.35),
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.fullscreen_rounded,
+                      const GradientIcon(
+                        icon: Icons.fullscreen_rounded,
                         size: 16,
-                        color: Color(0xFF059669),
                       ),
                       const SizedBox(width: 2),
-                      Text(
+                      GradientText(
                         '฿${total.toStringAsFixed(0)}',
                         style: AppFonts.poppins(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: const Color(0xFF065F46),
                         ),
                       ),
                     ],
@@ -5855,7 +5939,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'ပို့ဆောင်မည့် လိပ်စာ',
+                        context.tr('order_status.delivery_address'),
                         style: AppFonts.poppins(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
@@ -5865,7 +5949,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       const SizedBox(height: 2),
                       Text(
                         state.deliveryAddress ??
-                            'Customer delivery location',
+                            context.tr('order_status.customer_location'),
                         style: AppFonts.poppins(
                           fontSize: 11.5,
                           color: const Color(0xFF94A3B8),
@@ -5920,7 +6004,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'အော်ဒါ အနှစ်ချုပ်',
+                  context.tr('order_status.order_summary'),
                   style: AppFonts.poppins(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -5936,7 +6020,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    '${state.orderItems.length} items • ${total.toFormattedPrice()}',
+                    context.trArgs(
+                      'order_status.items_count_total',
+                      {
+                        'count': '${state.orderItems.length}',
+                        'total': total.toFormattedPrice(),
+                      },
+                    ),
                     style: AppFonts.poppins(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -5998,7 +6088,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
             if (state.orderItems.length > 4) ...[
               const SizedBox(height: 4),
               Text(
-                '+${state.orderItems.length - 4} items more',
+                context.trArgs(
+                  'order_status.more_items',
+                  {'count': '${state.orderItems.length - 4}'},
+                ),
                 style: AppFonts.poppins(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -6144,8 +6237,9 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final shopPos = state.restaurantLatLng ?? _resolveShopLatLng();
     final userPos = state.userLocation ?? _resolveUserLatLng();
 
-    // For unverified shops that pasted a non-Lalamove external Grab/Bolt tracking URL, render WebView.
-    // For verified shops and ALL Lalamove delivery orders, always render the native GoogleMap with live rider GPS marker & route!
+    // Render Lalamove's hosted live Share Link WebView (recommended by Lalamove to eliminate
+    // REST polling) or an unverified shop's external tracking URL whenever available.
+    // Fallback to native GoogleMap only before a Share Link exists or for non-Lalamove deliveries.
     if (!_useNativeLiveMap && hasTrackingUrl && _webController != null && !_webViewError) {
       return WebViewWidget(controller: _webController!);
     }
@@ -6187,7 +6281,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
               Icon(PhosphorIcons.mapPinLine, size: 40, color: Colors.grey[400]),
               const SizedBox(height: 12),
               Text(
-                'Tracking view unavailable',
+                context.tr('order_status.tracking_unavailable'),
                 style: AppFonts.poppins(color: Colors.grey[600], fontSize: 13),
               ),
             ],
@@ -6309,30 +6403,4 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       }
     }
   }
-}
-
-class _DottedLinePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.grey.shade400
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-
-    const double dashHeight = 4;
-    const double dashSpace = 4;
-    double startY = 0;
-
-    while (startY < size.height) {
-      canvas.drawLine(
-        Offset(size.width / 2, startY),
-        Offset(size.width / 2, (startY + dashHeight).clamp(0, size.height)),
-        paint,
-      );
-      startY += dashHeight + dashSpace;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

@@ -30,6 +30,12 @@
 -keep class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
 
+# Local Notifications & Scheduled Alarm Receivers
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
+-dontwarn com.dexterous.flutterlocalnotifications.**
+
 # Network & Desugaring
 -dontwarn java.time.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**

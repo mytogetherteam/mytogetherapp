@@ -253,18 +253,18 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
     }
   }
 
-  String _getRatingFeedback(int rating) {
+  String _getRatingFeedback(BuildContext context, int rating) {
     switch (rating) {
       case 1:
-        return 'မကောင်းပါ 😞';
+        return context.tr('order_complete.rating_1');
       case 2:
-        return 'သင့်တင့်ပါသည် 😐';
+        return context.tr('order_complete.rating_2');
       case 3:
-        return 'ကောင်းပါသည် 🙂';
+        return context.tr('order_complete.rating_3');
       case 4:
-        return 'အလွန်ကောင်းပါသည် 😊';
+        return context.tr('order_complete.rating_4');
       case 5:
-        return 'အရမ်းကောင်းပါတယ်! 😍';
+        return context.tr('order_complete.rating_5');
       default:
         return '';
     }
@@ -416,7 +416,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                 ),
                 const SizedBox(width: 7),
                 Text(
-                  'Order Completed',
+                  context.tr('order_complete.title'),
                   style: AppFonts.poppins(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -499,7 +499,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
 
         // Main Title
         Text(
-          'အော်ဒါ ပို့ဆောင်ပြီးပါပြီ!',
+          context.tr('order_complete.delivered_heading'),
           style: AppFonts.poppins(
             fontSize: 22.5,
             fontWeight: FontWeight.w800,
@@ -535,7 +535,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
               ),
               const SizedBox(width: 6),
               Text(
-                'ရောက်ရှိချိန်: $arrivalTime',
+                context.trArgs('order_complete.arrived_at', {'time': arrivalTime}),
                 style: AppFonts.poppins(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -695,7 +695,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                 border: Border.all(color: const Color(0xFFFDE68A)),
               ),
               child: Text(
-                _getRatingFeedback(_rating),
+                _getRatingFeedback(context, _rating),
                 style: AppFonts.poppins(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -719,7 +719,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                   const Icon(PhosphorIconsBold.star, size: 16, color: Colors.white),
                   const SizedBox(width: 8),
                   Text(
-                    'အဆင့်သတ်မှတ်ချက် ပေးပို့မည်',
+                    context.tr('order_complete.submit_rating'),
                     style: AppFonts.poppins(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
@@ -747,12 +747,15 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                     size: 18,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'အဆင့်သတ်မှတ်ချက် ပေးပို့ပြီးပါပြီ။ ကျေးဇူးတင်ပါသည်!',
-                    style: AppFonts.poppins(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF15803D),
+                  Flexible(
+                    child: Text(
+                      context.tr('order_complete.rating_submitted'),
+                      style: AppFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF15803D),
+                      ),
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 ],
@@ -818,7 +821,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'အော်ဒါ အကျဉ်းချုပ်',
+                        context.tr('order_complete.order_summary'),
                         style: AppFonts.poppins(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
@@ -830,7 +833,10 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                         children: [
                           if (totalText.isNotEmpty)
                             Text(
-                              'စုစုပေါင်း: $totalText',
+                              context.trArgs(
+                                'order_complete.total_amount',
+                                {'total': totalText},
+                              ),
                               style: AppFonts.poppins(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -1102,8 +1108,11 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                         Expanded(
                           child: Text(
                             timeStr != null
-                                ? '$timeStr ကျန်'
-                                : '၄ နာရီအတွင်း စာပို့နိုင်ပါသည်',
+                                ? context.trArgs(
+                                    'order_complete.chat_time_left',
+                                    {'time': timeStr},
+                                  )
+                                : context.tr('order_complete.chat_window_hint'),
                             style: AppFonts.poppins(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -1230,17 +1239,21 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                   color: AppColors.primary,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  context.tr('order_complete.delivery_proof'),
-                  style: AppFonts.poppins(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0F172A),
+                Expanded(
+                  child: Text(
+                    context.tr('order_complete.delivery_proof'),
+                    style: AppFonts.poppins(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF0F172A),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text(
-                  'Tap to view',
+                  context.tr('order_complete.tap_to_view'),
                   style: AppFonts.poppins(
                     fontSize: 12,
                     color: AppColors.primary,
@@ -1292,7 +1305,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
                         const Icon(Icons.zoom_in_rounded, color: Colors.white, size: 16),
                         const SizedBox(width: 4),
                         Text(
-                          'Zoom Photo',
+                          context.tr('order_complete.zoom_photo'),
                           style: AppFonts.poppins(
                             color: Colors.white,
                             fontSize: 11,
@@ -1405,7 +1418,7 @@ class _OrderCompletePageState extends State<OrderCompletePage> {
             ),
             const SizedBox(width: 8),
             Text(
-              'ပင်မစာမျက်နှာသို့ ပြန်သွားမည်',
+              context.tr('order_complete.back_to_home'),
               style: AppFonts.poppins(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,

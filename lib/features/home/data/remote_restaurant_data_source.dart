@@ -31,14 +31,10 @@ class RemoteRestaurantDataSource {
       queryParameters: position != null ? {'position': position} : null,
       // Always hit network — empty Order/Splash responses must not stick in
       // Dio's 7-day memory cache after an expired date window.
-      options: Options(
-        extra: {
-          '@dio_cache_interceptor@': CacheOptions(
-            store: MemCacheStore(),
-            policy: CachePolicy.refresh,
-          ),
-        },
-      ),
+      options: const CacheOptions(
+        store: null,
+        policy: CachePolicy.refresh,
+      ).toOptions(),
     );
 
     if (response.statusCode == 200) {
@@ -176,14 +172,10 @@ class RemoteRestaurantDataSource {
           'size': size,
           'categoryId': ?categoryId,
         },
-        options: Options(
-          extra: {
-            '@dio_cache_interceptor@': CacheOptions(
-              store: MemCacheStore(),
-              policy: CachePolicy.refresh,
-            ),
-          },
-        ),
+        options: const CacheOptions(
+          store: null,
+          policy: CachePolicy.refresh,
+        ).toOptions(),
       );
       if (response.statusCode == 200) {
         return ApiResponseSliceShopFeedItemDto.fromJson(response.data);
@@ -505,6 +497,10 @@ class RemoteRestaurantDataSource {
           'size': size,
           'search': ?search,
         },
+        options: const CacheOptions(
+          store: null,
+          policy: CachePolicy.refresh,
+        ).toOptions(),
       );
       final raw = response.data;
       final data = raw is Map ? raw['data'] : null;

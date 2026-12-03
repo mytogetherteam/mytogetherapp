@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
+import 'package:mytogetherapp/core/localization/app_translations.dart';
 import 'food_word_item.dart';
 import 'food_words_dataset.dart';
 
@@ -464,12 +465,12 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
     }
   }
 
-  String _getRankTitle(int score) {
-    if (score >= 800) return '👑 မြန်မာ့အစားအစာ ဆရာကြီး';
-    if (score >= 500) return '🥇 စားဖိုမှူးကြီး';
-    if (score >= 250) return '🥈 Foodie အစားကြိုက်သူလေး';
-    if (score > 0) return '🥉 အစားအသောက် ဝါသနာရှင်လေး';
-    return '🥄 စတင်လေ့လာသူလေး';
+  String _getRankTitle(BuildContext context, int score) {
+    if (score >= 800) return context.tr('food_game.rank_master');
+    if (score >= 500) return context.tr('food_game.rank_chef');
+    if (score >= 250) return context.tr('food_game.rank_foodie');
+    if (score > 0) return context.tr('food_game.rank_explorer');
+    return context.tr('food_game.rank_beginner');
   }
 
   @override
@@ -699,7 +700,10 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                               ),
                             ],
                             Text(
-                              'ပွဲ #${_currentIndex + 1}',
+                              context.trArgs(
+                                'food_game.round',
+                                {'number': '${_currentIndex + 1}'},
+                              ),
                               style: GoogleFonts.poppins(
                                 fontSize: 11.5,
                                 color: const Color(0xFF64748B),
@@ -879,7 +883,10 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  '🎉 အောင်မြင်ပါတယ်! (${item.name})',
+                                  context.trArgs(
+                                    'food_game.success',
+                                    {'name': item.name},
+                                  ),
                                   style: AppFonts.poppins(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
@@ -920,7 +927,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                                   borderRadius: BorderRadius.circular(12),
                                   child: Center(
                                     child: Text(
-                                      'နောက်တစ်ပွဲ ကစားမည် ➔',
+                                      context.tr('food_game.next_round'),
                                       style: AppFonts.poppins(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
@@ -1050,7 +1057,10 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        'အရိပ်အမြွက် ($_hintsRemaining)',
+                                        context.trArgs(
+                                          'food_game.hint',
+                                          {'count': '$_hintsRemaining'},
+                                        ),
                                         style: AppFonts.poppins(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
@@ -1069,7 +1079,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                           IconButton.filledTonal(
                             onPressed: _shuffleAvailableTiles,
                             icon: const Icon(PhosphorIcons.shuffleBold, size: 16),
-                            tooltip: 'နေရာလွှဲ',
+                            tooltip: context.tr('food_game.shuffle'),
                             style: IconButton.styleFrom(
                               backgroundColor: const Color(0xFFF8FAFC),
                               foregroundColor: const Color(0xFF475569),
@@ -1086,7 +1096,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                           IconButton.filledTonal(
                             onPressed: _resetCurrentWord,
                             icon: const Icon(PhosphorIcons.arrowCounterClockwiseBold, size: 16),
-                            tooltip: 'ပြန်စမည်',
+                            tooltip: context.tr('food_game.reset'),
                             style: IconButton.styleFrom(
                               backgroundColor: const Color(0xFFF8FAFC),
                               foregroundColor: const Color(0xFF475569),
@@ -1207,7 +1217,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        'ရိုးရာဉာဏ်စမ်း',
+                        context.tr('food_game.game_over_trivia'),
                         style: AppFonts.poppins(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
@@ -1243,7 +1253,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                 const SizedBox(height: 12),
 
                 Text(
-                  _getRankTitle(_score),
+                  _getRankTitle(context, _score),
                   style: AppFonts.poppins(
                     fontSize: 16.5,
                     fontWeight: FontWeight.w800,
@@ -1268,7 +1278,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                   ),
                 ),
                 Text(
-                  'FINAL POINTS',
+                  context.tr('food_game.final_points'),
                   style: GoogleFonts.poppins(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -1291,18 +1301,30 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      _buildShareStatItem('အောင်မြင်သောမုန့်', '$_solvedCount ပွဲ'),
+                      _buildShareStatItem(
+                        context.tr('food_game.stat_solved'),
+                        context.trArgs(
+                          'food_game.stat_solved_val',
+                          {'count': '$_solvedCount'},
+                        ),
+                      ),
                       Container(width: 1, height: 26, color: Colors.white24),
-                      _buildShareStatItem('အမြင့်ဆုံး Combo', 'x$_maxRunStreak'),
+                      _buildShareStatItem(
+                        context.tr('food_game.stat_max_combo'),
+                        'x$_maxRunStreak',
+                      ),
                       Container(width: 1, height: 26, color: Colors.white24),
-                      _buildShareStatItem('အဆင့်', '#${_solvedCount + 1}'),
+                      _buildShareStatItem(
+                        context.tr('food_game.stat_level'),
+                        '#${_solvedCount + 1}',
+                      ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 14),
 
                 Text(
-                  'အော်ဒါစောင့်ရင်း မြန်မာ့အစားအစာလေးတွေ အတူတူ ဉာဏ်စမ်းကြမယ် 🍲✨',
+                  context.tr('food_game.share_footer'),
                   style: AppFonts.poppins(
                     fontSize: 10.5,
                     color: Colors.white60,
@@ -1362,8 +1384,8 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                           const SizedBox(width: 8),
                           Text(
                             _isSharing
-                                ? 'မျှဝေနေသည်...'
-                                : 'ရလဒ် မျှဝေမည်',
+                                ? context.tr('food_game.sharing')
+                                : context.tr('food_game.share_result'),
                             style: AppFonts.poppins(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -1388,7 +1410,7 @@ class _FoodScrambleGameSheetState extends State<FoodScrambleGameSheet>
                   onPressed: _restartGame,
                   icon: const Icon(PhosphorIcons.arrowClockwiseBold, size: 17),
                   label: Text(
-                    'ပြန်ဆော့မည်',
+                    context.tr('food_game.play_again'),
                     style: AppFonts.poppins(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,

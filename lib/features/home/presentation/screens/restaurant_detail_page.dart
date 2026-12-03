@@ -126,9 +126,14 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
   final Map<int, bool> _categoryHasMore = {};
   int _shopWidePage = 0;
   bool _shopWideHasMore = true;
+  bool _usingShopWideFallback = false;
   bool _hasMoreMenu = true;
   bool _isMenuLoading = false;
+  bool _isSilentMenuRefreshing = false;
+  bool _menuLoadFailed = false;
+  int _menuFetchToken = 0;
   static const int _pageSize = 20;
+  static const int _categoryBatchSize = 4;
   final Map<int, bool> _localFavorites = {};
   List<LastOrderDish> _lastOrder = const [];
   Set<int>? _orderableLastOrderIds;
@@ -209,7 +214,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
       ActiveOrderState.instance.setCurrentShopId(shopId);
       WebSocketService().connect();
       _fetchPromotionCount(shopId);
-      _loadInitialMenu();
+      _loadInitialMenu(fromInitState: true);
     }
 
     // Also refresh the shop detail header (name, logo, rating etc.)
@@ -377,59 +382,52 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
 
   Future<void> _handleRefresh({bool silent = false}) async {
     final shopId = int.tryParse(widget.id);
-    if (shopId != null) {
-
+    if (shopId != null && shopId > 0) {
       if (!silent) {
-        setState(() {
-          _targetMenuItemId = null; // Clear deep-linked highlight
-          _menuItems.clear();
-          _categoryPage.clear();
-          _categoryHasMore.clear();
-          _shopWidePage = 0;
-          _shopWideHasMore = true;
-          _hasMoreMenu = true;
-          // NOTE: intentionally do NOT reset `_hasScrolledToTarget` here.
-          // The scroll-to-target is a one-time intent when the page is opened
-          // deep-linked to a specific menu item. `_handleRefresh` also runs on
-          // real-time WebSocket events (menu/shop-profile updates, reconnects),
-          // so re-arming it would repeatedly yank the user back to the target.
-        });
-        _loadInitialMenu();
+        if (mounted) {
+          setState(() {
+            _targetMenuItemId = null; // Clear deep-linked highlight
+          });
+        }
+        await _loadInitialMenu(silent: false);
       } else {
         try {
-          await _fetchCategories(shopId);
-          await _fetchMenu(isInitial: true, silent: true);
+          await _loadInitialMenu(silent: true);
         } catch (e) {
           if (kDebugMode) debugPrint('restaurant_detail_page.dart: ignored error: $e');
         }
       }
 
       // Also re-fetch the shop detail itself
-      final coords =
-          await UserLocationRepository.instance.resolveActiveCoordinates();
-      final updatedRestaurant = await RestaurantRepository.instance.getShopById(
-        shopId,
-        lat: coords.lat,
-        lon: coords.lon,
-      );
-      if (mounted) {
-        setState(() {
-          final oldDistance = _currentRestaurant?.distance ?? '';
-          final oldDeliveryTime = _currentRestaurant?.deliveryTime ?? '';
+      try {
+        final coords =
+            await UserLocationRepository.instance.resolveActiveCoordinates();
+        final updatedRestaurant = await RestaurantRepository.instance.getShopById(
+          shopId,
+          lat: coords.lat,
+          lon: coords.lon,
+        );
+        if (mounted) {
+          setState(() {
+            final oldDistance = _currentRestaurant?.distance ?? '';
+            final oldDeliveryTime = _currentRestaurant?.deliveryTime ?? '';
 
-          _currentRestaurant = updatedRestaurant.copyWith(
-            distance:
-                (updatedRestaurant.distance == '0.0 km' ||
-                    updatedRestaurant.distance.isEmpty)
-                ? oldDistance
-                : updatedRestaurant.distance,
-            deliveryTime:
-                (updatedRestaurant.deliveryTime == '20-30 mins' ||
-                    updatedRestaurant.deliveryTime.isEmpty)
-                ? oldDeliveryTime
-                : updatedRestaurant.deliveryTime,
-          );
-        });
+            _currentRestaurant = updatedRestaurant.copyWith(
+              distance:
+                  (updatedRestaurant.distance == '0.0 km' ||
+                      updatedRestaurant.distance.isEmpty)
+                  ? oldDistance
+                  : updatedRestaurant.distance,
+              deliveryTime:
+                  (updatedRestaurant.deliveryTime == '20-30 mins' ||
+                      updatedRestaurant.deliveryTime.isEmpty)
+                  ? oldDeliveryTime
+                  : updatedRestaurant.deliveryTime,
+            );
+          });
+        }
+      } catch (e) {
+        if (kDebugMode) debugPrint('restaurant_detail_page.dart: ignored error: $e');
       }
     }
   }
@@ -452,7 +450,26 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
     _categoryHasMore.clear();
     _shopWidePage = 0;
     _shopWideHasMore = true;
+    _usingShopWideFallback = false;
     _hasMoreMenu = true;
+  }
+
+  void _mergeMenuItemsInto(
+    List<ShopFeedItemDto> target,
+    List<ShopFeedItemDto> incoming,
+  ) {
+    final indexById = <int, int>{
+      for (var i = 0; i < target.length; i++) target[i].id: i,
+    };
+    for (final item in incoming) {
+      final existingIndex = indexById[item.id];
+      if (existingIndex == null) {
+        indexById[item.id] = target.length;
+        target.add(item);
+      } else {
+        target[existingIndex] = item;
+      }
+    }
   }
 
   void _mergeMenuPage(
@@ -460,17 +477,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
     int? categoryId,
     required int fetchedPage,
   }) {
-    final existingIds = _menuItems.map((e) => e.id).toSet();
-    for (final item in result.content) {
-      if (existingIds.add(item.id)) {
-        _menuItems.add(item);
-      } else {
-        final index = _menuItems.indexWhere((e) => e.id == item.id);
-        if (index != -1) {
-          _menuItems[index] = item;
-        }
-      }
-    }
+    _mergeMenuItemsInto(_menuItems, result.content);
 
     final hasMore = !result.last && result.content.isNotEmpty;
     if (categoryId != null) {
@@ -483,58 +490,177 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
   }
 
   void _syncHasMoreMenu() {
-    if (_categories.isNotEmpty) {
+    if (_categories.isNotEmpty && !_usingShopWideFallback) {
       _hasMoreMenu = _categoryHasMore.values.any((hasMore) => hasMore);
     } else {
       _hasMoreMenu = _shopWideHasMore;
     }
   }
 
-  Future<void> _fetchCategoryMenuPages({required bool isInitial}) async {
+  Future<void> _fetchCategoryMenuPages({
+    required bool isInitial,
+    required bool silent,
+    required int token,
+  }) async {
     final shopId = int.tryParse(widget.id) ?? 0;
     if (shopId == 0) return;
 
-    final requests = <Future<SliceShopFeedItemDto>>[];
-    final categoryIds = <int>[];
-    final pages = <int>[];
-
+    final targets = <({int categoryId, int page})>[];
     for (final cat in _categories) {
       final hasMore = _categoryHasMore[cat.id] ?? true;
       if (!isInitial && !hasMore) continue;
       final page = isInitial ? 0 : (_categoryPage[cat.id] ?? 0);
-      categoryIds.add(cat.id);
-      pages.add(page);
-      requests.add(
-        RestaurantRepository.instance.getShopMenu(
-          shopId: shopId,
-          categoryId: cat.id,
-          page: page,
-          size: _pageSize,
-        ),
-      );
+      targets.add((categoryId: cat.id, page: page));
     }
 
-    if (requests.isEmpty) {
+    if (targets.isEmpty) {
       _syncHasMoreMenu();
       return;
     }
 
-    final results = await Future.wait(requests);
-    if (!mounted) return;
+    // Fetch categories in small batches and isolate per-category failures so
+    // a single transient error / 429 never wipes out the whole restaurant menu.
+    final succeeded =
+        <({int categoryId, int page, SliceShopFeedItemDto result})>[];
+    Object? lastError;
+
+    for (var start = 0; start < targets.length; start += _categoryBatchSize) {
+      if (!mounted || token != _menuFetchToken) return;
+      final end = math.min(start + _categoryBatchSize, targets.length);
+      final batch = targets.sublist(start, end);
+
+      final batchOutcomes = await Future.wait<
+          ({
+            int categoryId,
+            int page,
+            SliceShopFeedItemDto? result,
+            Object? error,
+          })>(
+        batch.map((t) async {
+          try {
+            final res = await RestaurantRepository.instance.getShopMenu(
+              shopId: shopId,
+              categoryId: t.categoryId,
+              page: t.page,
+              size: _pageSize,
+            );
+            return (
+              categoryId: t.categoryId,
+              page: t.page,
+              result: res,
+              error: null,
+            );
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint(
+                'restaurant_detail_page.dart: category ${t.categoryId} page ${t.page} failed: $e',
+              );
+            }
+            return (
+              categoryId: t.categoryId,
+              page: t.page,
+              result: null,
+              error: e,
+            );
+          }
+        }),
+      );
+
+      for (final outcome in batchOutcomes) {
+        if (outcome.result != null) {
+          succeeded.add((
+            categoryId: outcome.categoryId,
+            page: outcome.page,
+            result: outcome.result!,
+          ));
+        } else if (outcome.error != null) {
+          lastError = outcome.error;
+        }
+      }
+    }
+
+    if (!mounted || token != _menuFetchToken) return;
+
+    if (isInitial) {
+      final refreshedItems = <ShopFeedItemDto>[];
+      for (final entry in succeeded) {
+        _mergeMenuItemsInto(refreshedItems, entry.result.content);
+      }
+
+      // If every category call failed OR category filtering returned 0 items
+      // (e.g., uncategorized menu items), fall back to a shop-wide menu fetch.
+      if (succeeded.isEmpty || refreshedItems.isEmpty) {
+        try {
+          await _fetchShopWideMenuPage(
+            isInitial: true,
+            silent: silent,
+            token: token,
+            markFallback: true,
+          );
+          return;
+        } catch (fallbackError) {
+          if (succeeded.isEmpty) {
+            throw lastError ?? fallbackError;
+          }
+          // Category calls succeeded with genuinely 0 items and fallback failed;
+          // don't overwrite already-loaded menu during a silent refresh.
+          if (silent && _menuItems.isNotEmpty) return;
+        }
+      }
+
+      if (!mounted || token != _menuFetchToken) return;
+      setState(() {
+        _usingShopWideFallback = false;
+        _menuLoadFailed = false;
+        _menuItems
+          ..clear()
+          ..addAll(refreshedItems);
+        _categoryPage.clear();
+        _categoryHasMore.clear();
+        final succeededIds = <int>{};
+        for (final entry in succeeded) {
+          succeededIds.add(entry.categoryId);
+          final hasMore =
+              !entry.result.last && entry.result.content.isNotEmpty;
+          _categoryHasMore[entry.categoryId] = hasMore;
+          _categoryPage[entry.categoryId] =
+              hasMore ? entry.page + 1 : entry.page;
+        }
+        // Keep failed categories retryable on scroll instead of dropping them.
+        for (final target in targets) {
+          if (!succeededIds.contains(target.categoryId)) {
+            _categoryHasMore[target.categoryId] = true;
+            _categoryPage[target.categoryId] = target.page;
+          }
+        }
+        _syncHasMoreMenu();
+      });
+      return;
+    }
+
+    if (succeeded.isEmpty && lastError != null) {
+      throw lastError;
+    }
 
     setState(() {
-      for (var i = 0; i < results.length; i++) {
+      _menuLoadFailed = false;
+      for (final entry in succeeded) {
         _mergeMenuPage(
-          results[i],
-          categoryId: categoryIds[i],
-          fetchedPage: pages[i],
+          entry.result,
+          categoryId: entry.categoryId,
+          fetchedPage: entry.page,
         );
       }
       _syncHasMoreMenu();
     });
   }
 
-  Future<void> _fetchShopWideMenuPage({required bool isInitial}) async {
+  Future<void> _fetchShopWideMenuPage({
+    required bool isInitial,
+    required bool silent,
+    required int token,
+    bool markFallback = false,
+  }) async {
     final shopId = int.tryParse(widget.id) ?? 0;
     if (shopId == 0) return;
 
@@ -545,10 +671,14 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
       size: _pageSize,
     );
 
-    if (!mounted) return;
+    if (!mounted || token != _menuFetchToken) return;
     setState(() {
+      _menuLoadFailed = false;
       if (isInitial) {
+        _usingShopWideFallback = markFallback;
         _menuItems.clear();
+        _categoryPage.clear();
+        _categoryHasMore.clear();
       }
       _mergeMenuPage(result, fetchedPage: page);
       _syncHasMoreMenu();
@@ -557,30 +687,70 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
 
   /// Loads the first menu page, then keeps paging until [targetMenuItemId] is
   /// present (when set) so scroll + highlight can reach off-screen items.
-  Future<void> _loadInitialMenu() async {
+  Future<void> _loadInitialMenu({
+    bool silent = false,
+    bool fromInitState = false,
+  }) async {
     final shopId = int.tryParse(widget.id) ?? 0;
-    if (shopId > 0) {
-      await _fetchCategories(shopId);
-    }
-    await _fetchMenu(isInitial: true);
-    final targetId = widget.targetMenuItemId;
-    if (targetId == null || targetId.isEmpty) return;
+    if (shopId <= 0) return;
+    if (silent && (_isMenuLoading || _isSilentMenuRefreshing)) return;
 
-    int retries = 0;
-    while (mounted &&
-        _hasMoreMenu &&
-        !_menuItems.any((it) => it.id.toString() == targetId) &&
-        retries < 5) {
-      final prevCount = _menuItems.length;
-      await _fetchMenu();
-      if (_menuItems.length == prevCount) {
-        retries++;
-      } else {
-        retries = 0;
+    final token = ++_menuFetchToken;
+    if (silent) {
+      _isSilentMenuRefreshing = true;
+    } else if (fromInitState) {
+      _isMenuLoading = true;
+      _menuLoadFailed = false;
+      _menuItems.clear();
+      _resetMenuPagination();
+    } else if (mounted) {
+      setState(() {
+        _isMenuLoading = true;
+        _menuLoadFailed = false;
+        _menuItems.clear();
+        _resetMenuPagination();
+      });
+    } else {
+      return;
+    }
+
+    try {
+      await _fetchCategories(shopId);
+      if (!mounted || token != _menuFetchToken) return;
+
+      await _fetchMenu(isInitial: true, silent: silent, token: token);
+      if (!mounted || token != _menuFetchToken) return;
+
+      if (!silent) {
+        final targetId = widget.targetMenuItemId;
+        if (targetId == null || targetId.isEmpty) return;
+
+        int retries = 0;
+        while (mounted &&
+            token == _menuFetchToken &&
+            _hasMoreMenu &&
+            !_menuItems.any((it) => it.id.toString() == targetId) &&
+            retries < 5) {
+          final prevCount = _menuItems.length;
+          await _fetchMenu();
+          if (_menuItems.length == prevCount) {
+            retries++;
+          } else {
+            retries = 0;
+          }
+        }
+
+        if (mounted && token == _menuFetchToken) _scheduleScrollToTarget();
+      }
+    } finally {
+      if (token == _menuFetchToken) {
+        if (silent) {
+          _isSilentMenuRefreshing = false;
+        } else if (mounted && _isMenuLoading) {
+          setState(() => _isMenuLoading = false);
+        }
       }
     }
-
-    if (mounted) _scheduleScrollToTarget();
   }
 
   void _scheduleScrollToTarget() {
@@ -777,25 +947,43 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
     );
   }
 
-  Future<void> _fetchMenu({bool isInitial = false, bool silent = false}) async {
-    if (_isMenuLoading || (!_hasMoreMenu && !isInitial)) return;
+  Future<void> _fetchMenu({
+    bool isInitial = false,
+    bool silent = false,
+    int? token,
+  }) async {
+    final isOwnedByInitialLoader = token != null;
+    if (!isOwnedByInitialLoader) {
+      if (_isMenuLoading || _isSilentMenuRefreshing || (!_hasMoreMenu && !isInitial)) {
+        return;
+      }
+    }
 
     final shopId = int.tryParse(widget.id) ?? 0;
     if (shopId == 0) return;
 
+    final activeToken = token ?? _menuFetchToken;
     final wasNearEnd =
         !isInitial &&
         PaginationScroll.wasNearEnd(
           _scrollController,
           threshold: PaginationScroll.menuEndThreshold,
         );
-    setState(() {
-      if (!silent) _isMenuLoading = true;
-      if (isInitial) {
-        if (!silent) _menuItems.clear();
-        _resetMenuPagination();
-      }
-    });
+
+    if (!isOwnedByInitialLoader) {
+      setState(() {
+        if (!silent) _isMenuLoading = true;
+        if (isInitial) {
+          _menuLoadFailed = false;
+          if (!silent) _menuItems.clear();
+          _resetMenuPagination();
+        }
+      });
+    } else if (isInitial && !silent) {
+      // Initial loader already set `_isMenuLoading = true` and cleared items.
+      _resetMenuPagination();
+    }
+
     if (!isInitial) {
       PaginationScroll.maintainAfterPageAppend(
         _scrollController,
@@ -804,15 +992,23 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
     }
 
     try {
-      if (_categories.isNotEmpty) {
-        await _fetchCategoryMenuPages(isInitial: isInitial);
+      if (_categories.isNotEmpty && !_usingShopWideFallback) {
+        await _fetchCategoryMenuPages(
+          isInitial: isInitial,
+          silent: silent,
+          token: activeToken,
+        );
       } else {
-        await _fetchShopWideMenuPage(isInitial: isInitial);
+        await _fetchShopWideMenuPage(
+          isInitial: isInitial,
+          silent: silent,
+          token: activeToken,
+        );
       }
-      if (mounted) {
-        setState(() {
-          if (!silent) _isMenuLoading = false;
-        });
+      if (mounted && activeToken == _menuFetchToken) {
+        if (!silent) {
+          setState(() => _isMenuLoading = false);
+        }
         if (!isInitial) {
           PaginationScroll.maintainAfterPageAppend(
             _scrollController,
@@ -821,10 +1017,17 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (kDebugMode) {
+        debugPrint('restaurant_detail_page.dart: _fetchMenu failed: $e');
+      }
+      if (mounted && activeToken == _menuFetchToken) {
         setState(() {
           if (!silent) _isMenuLoading = false;
-          _hasMoreMenu = false;
+          if (_menuItems.isEmpty) {
+            _menuLoadFailed = true;
+          } else if (!isInitial) {
+            _hasMoreMenu = false;
+          }
         });
         if (!isInitial) {
           PaginationScroll.maintainAfterPageAppend(
@@ -913,6 +1116,12 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
+    // Ignore nested horizontal scrollables (e.g. LastOrderStrip, ShopMyDayListSection)
+    // so swiping them never hijacks or prematurely triggers menu pagination.
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
     if (notification is ScrollUpdateNotification ||
         notification is ScrollEndNotification) {
       final metrics = notification.metrics;
@@ -2359,7 +2568,11 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
       slivers.add(
         SliverPadding(
           padding: const EdgeInsets.only(left: 16, right: 16, top: 12),
-          sliver: SliverToBoxAdapter(child: _buildAllEmptyCard()),
+          sliver: SliverToBoxAdapter(
+            child: _menuLoadFailed
+                ? _buildMenuErrorCard()
+                : _buildAllEmptyCard(),
+          ),
         ),
       );
       return slivers;
@@ -2516,6 +2729,65 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMenuErrorCard() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.wifi_off_rounded,
+              color: Colors.grey[300],
+              size: 52,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              context.tr('restaurant.menu_load_failed'),
+              style: AppFonts.poppins(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: Colors.black54,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              context.tr('restaurant.menu_load_failed_sub'),
+              textAlign: TextAlign.center,
+              style: AppFonts.poppins(fontSize: 12, color: Colors.grey[500]),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => _loadInitialMenu(),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              child: Text(
+                context.tr('common.retry'),
+                style: AppFonts.poppins(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

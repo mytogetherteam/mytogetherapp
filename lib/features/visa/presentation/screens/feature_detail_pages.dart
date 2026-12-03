@@ -2,6 +2,7 @@ import '../../data/services/thailand_alert_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/localization/locale_controller.dart';
@@ -209,60 +210,129 @@ class _Tm47DetailPageState extends State<Tm47DetailPage> {
     }
   }
 
-  Future<void> _toggleReminder(bool val) async {
-    AppHaptics.buttonTap();
-    setState(() => _reminderEnabled = val);
-    await ThailandAlertService.instance.setTm47ReminderEnabled(val, baseDate: _selectedDate);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+  void _showStatusFeedback({
+    required ThailandAlertStatus status,
+    required String successMessage,
+    String? permissionDeniedMessage,
+  }) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+
+    if (status == ThailandAlertStatus.success) {
+      messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            val
-                ? const _Tx(
-                    en: '90-Day auto-reminders activated (15d, 7d, Due, Grace)!',
-                    mm: '90-Day အလိုအလျောက် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၁၅ ရက်၊ ၇ ရက်၊ နောက်ဆုံးရက်၊ သက်ညှာခွင့်)။',
-                    th: 'เปิดระบบแจ้งเตือน 90 วันอัตโนมัติแล้ว!',
-                  ).s
-                : const _Tx(
-                    en: '90-Day reminders turned off.',
-                    mm: '90-Day သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
-                    th: 'ปิดการแจ้งเตือนแล้ว',
-                  ).s,
-          ),
+          content: Text(successMessage),
           backgroundColor: const Color(0xFF0F172A),
           behavior: SnackBarBehavior.floating,
         ),
       );
+      return;
     }
+
+    if (status == ThailandAlertStatus.permissionDenied) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            permissionDeniedMessage ??
+                const _Tx(
+                  en: 'Notification permission is disabled. Enable notifications in phone Settings.',
+                  mm: 'သတိပေးချက် (Notification) ခွင့်ပြုချက် ပိတ်ထားပါသည်။ ဖုန်း Settings တွင် ဖွင့်ပေးပါ။',
+                  th: 'ปิดสิทธิ์การแจ้งเตือนอยู่ กรุณาเปิดการแจ้งเตือนในการตั้งค่าโทรศัพท์',
+                ).s,
+          ),
+          backgroundColor: const Color(0xFFB45309),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: const _Tx(
+              en: 'Settings',
+              mm: 'ဆက်တင်ဖွင့်ရန်',
+              th: 'ตั้งค่า',
+            ).s,
+            textColor: Colors.white,
+            onPressed: openAppSettings,
+          ),
+        ),
+      );
+      return;
+    }
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          const _Tx(
+            en: 'Could not schedule notification on this device. Please check Settings and try again.',
+            mm: 'ဤဖုန်းတွင် သတိပေးချက် မသတ်မှတ်နိုင်ပါ။ Settings ကို စစ်ဆေးပြီး ပြန်လည်ကြိုးစားပါ။',
+            th: 'ไม่สามารถตั้งการแจ้งเตือนบนอุปกรณ์นี้ได้ กรุณาตรวจสอบการตั้งค่าแล้วลองใหม่',
+          ).s,
+        ),
+        backgroundColor: const Color(0xFFDC2626),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _toggleReminder(bool val) async {
+    AppHaptics.buttonTap();
+    setState(() => _reminderEnabled = val);
+    final status = await ThailandAlertService.instance.setTm47ReminderEnabled(
+      val,
+      baseDate: _selectedDate,
+    );
+    if (!mounted) return;
+    if (val && status != ThailandAlertStatus.success) {
+      setState(() => _reminderEnabled = false);
+    }
+    _showStatusFeedback(
+      status: status,
+      successMessage: val
+          ? const _Tx(
+              en: '90-Day auto-reminders activated (15d, 7d, Due, Grace)!',
+              mm: '90-Day အလိုအလျောက် သတိပေးချက်များ စတင်ဖွင့်လှစ်ပြီးပါပြီ (၁၅ ရက်၊ ၇ ရက်၊ နောက်ဆုံးရက်၊ သက်ညှာခွင့်)။',
+              th: 'เปิดระบบแจ้งเตือน 90 วันอัตโนมัติแล้ว!',
+            ).s
+          : const _Tx(
+              en: '90-Day reminders turned off.',
+              mm: '90-Day သတိပေးချက်များ ပိတ်ပြီးပါပြီ။',
+              th: 'ปิดการแจ้งเตือนแล้ว',
+            ).s,
+    );
   }
 
   Future<void> _sendTestNotification() async {
     AppHaptics.buttonTap();
-    await ThailandAlertService.instance.sendTestNotification(
+    final status = await ThailandAlertService.instance.sendTestNotification(
       title: '🔔 90-Day (TM.47) စမ်းသပ်သတိပေးချက်',
       body: 'သင်၏ ဖုန်းတွင် 90-Day သတိပေးချက်များ အောင်မြင်စွာ အလုပ်လုပ်နေပါပြီ။ သတ်မှတ်ရက်မတိုင်မီ တိကျစွာ သတိပေးသွားမည် ဖြစ်ပါသည်။',
+      notificationId: ThailandAlertService.idTm47Test,
     );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            const _Tx(
-              en: 'Test notification sent! Check notification bar.',
-              mm: 'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ရှုပါ။',
-              th: 'ส่งการแจ้งเตือนทดสอบแล้ว!',
-            ).s,
-          ),
-          backgroundColor: const Color(0xFF0F172A),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    _showStatusFeedback(
+      status: status,
+      successMessage: const _Tx(
+        en: 'Test notification sent! Check notification bar.',
+        mm: 'စမ်းသပ်သတိပေးချက် ပို့ပြီးပါပြီ။ ဖုန်း၏ Notification bar တွင် ကြည့်ရှုပါ။',
+        th: 'ส่งการแจ้งเตือนทดสอบแล้ว!',
+      ).s,
+    );
   }
 
   Future<void> _save() async {
     if (_selectedDate != null) {
-      await Tm47Service.save(_selectedDate!, _entryType);
+      final status = await Tm47Service.save(_selectedDate!, _entryType);
       widget.onUpdated?.call();
+      if (_reminderEnabled && status != ThailandAlertStatus.success) {
+        _showStatusFeedback(
+          status: status,
+          successMessage: '',
+          permissionDeniedMessage: const _Tx(
+            en: '90-Day date saved, but notifications are blocked. Enable them in Settings to receive reminders.',
+            mm: '90-Day ရက်စွဲ သိမ်းပြီးပါပြီ။ သတိပေးချက် လက်ခံရန် ဖုန်း Settings တွင် Notification ဖွင့်ပေးပါ။',
+            th: 'บันทึกวันที่แล้ว แต่การแจ้งเตือนถูกปิดอยู่ กรุณาเปิดในการตั้งค่า',
+          ).s,
+        );
+      }
     }
   }
 

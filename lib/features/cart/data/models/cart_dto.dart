@@ -371,8 +371,15 @@ class CartDto {
         (shopMap?['isVerified'] as bool?) ??
         false;
 
+    final rawShopId = data['shopId'] ?? shopMap?['id'];
+    final parsedShopId = rawShopId is int
+        ? rawShopId
+        : (rawShopId is num
+            ? rawShopId.toInt()
+            : int.tryParse(rawShopId?.toString() ?? ''));
+
     return CartDto(
-      shopId: data['shopId'] as int?,
+      shopId: parsedShopId,
       shopName: shopNameEn,
       shopNameEn: shopNameEn,
       shopNameMm: data['shopNameMm'] as String?,

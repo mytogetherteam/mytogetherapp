@@ -121,14 +121,10 @@ class OrderRepository {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/orders',
       queryParameters: queryParams,
-      options: Options(
-        extra: {
-          '@dio_cache_interceptor@': CacheOptions(
-            store: MemCacheStore(),
-            policy: CachePolicy.refresh,
-          ),
-        },
-      ),
+      options: const CacheOptions(
+        store: null,
+        policy: CachePolicy.refresh,
+      ).toOptions(),
     );
 
     if (response.statusCode == 200 && response.data != null) {
@@ -185,14 +181,10 @@ class OrderRepository {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/orders/$orderId/items',
       queryParameters: {'page': page, 'size': size},
-      options: Options(
-        extra: {
-          '@dio_cache_interceptor@': CacheOptions(
-            store: MemCacheStore(),
-            policy: CachePolicy.noCache,
-          ),
-        },
-      ),
+      options: const CacheOptions(
+        store: null,
+        policy: CachePolicy.noCache,
+      ).toOptions(),
     );
 
     if (response.statusCode == 200 && response.data != null) {

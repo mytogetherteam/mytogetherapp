@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
 import 'package:flutter/foundation.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
@@ -46,14 +45,10 @@ class OrderedBeforeStore extends ChangeNotifier {
     try {
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/orders/ordered-shops',
-        options: Options(
-          extra: {
-            '@dio_cache_interceptor@': CacheOptions(
-              store: MemCacheStore(),
-              policy: CachePolicy.noCache,
-            ),
-          },
-        ),
+        options: const CacheOptions(
+          store: null,
+          policy: CachePolicy.noCache,
+        ).toOptions(),
       );
       if (AuthService().currentUser?.id != userId) return;
       final body = response.data;
