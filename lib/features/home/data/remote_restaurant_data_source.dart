@@ -24,6 +24,17 @@ import 'shop_storage.dart';
 class RemoteRestaurantDataSource {
   final ApiClient _apiClient = ApiClient();
 
+  /// Dish prices change when a flash starts or ends, so these reads skip the
+  /// 7-day response cache.
+  static final Options _livePriceOptions = Options(
+    extra: {
+      '@dio_cache_interceptor@': CacheOptions(
+        store: MemCacheStore(),
+        policy: CachePolicy.refresh,
+      ),
+    },
+  );
+
   /// Backend: GET /api/user/banners?position=Ads|Promotions|Order|Splash
   Future<List<BannerImageDto>> getBanners({String? position}) async {
     final response = await _apiClient.dio.get(
@@ -288,6 +299,7 @@ class RemoteRestaurantDataSource {
           'page': page + 1,
           'size': size,
         },
+        options: _livePriceOptions,
       );
       final raw = response.data;
       final data = raw is Map ? raw['data'] : null;
@@ -340,6 +352,7 @@ class RemoteRestaurantDataSource {
         'page': page,
         'size': size,
       },
+      options: _livePriceOptions,
     );
     final raw = response.data;
     final data = raw is Map ? raw['data'] : null;
@@ -384,6 +397,7 @@ class RemoteRestaurantDataSource {
         'page': page,
         'size': size,
       },
+      options: _livePriceOptions,
     );
     final raw = response.data;
     final data = raw is Map ? raw['data'] : null;
@@ -435,6 +449,7 @@ class RemoteRestaurantDataSource {
           'size': size,
           'sectionTitle': ?sectionTitle,
         },
+        options: _livePriceOptions,
       );
       return DiscountDealsDto.fromJson(
         response.data as Map<String, dynamic>,
@@ -579,6 +594,7 @@ class RemoteRestaurantDataSource {
           'size': size,
           if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
         },
+        options: _livePriceOptions,
       );
       final raw = response.data;
       final list = raw is Map ? raw['data'] : raw;
@@ -600,6 +616,7 @@ class RemoteRestaurantDataSource {
   Future<CollectionDto?> getCollectionById(int id) async {
     final response = await _apiClient.dio.get(
       '${ApiClient.apiPrefix}/user/collections/$id',
+      options: _livePriceOptions,
     );
     final raw = response.data;
     final data = raw is Map ? raw['data'] : raw;
@@ -618,6 +635,7 @@ class RemoteRestaurantDataSource {
     try {
       final response = await _apiClient.dio.get(
         '${ApiClient.apiPrefix}/user/menu-items/$id',
+        options: _livePriceOptions,
       );
       if (response.statusCode == 200) {
         final apiResponse = ApiResponseFoodDetailDto.fromJson(response.data);
@@ -736,6 +754,7 @@ class RemoteRestaurantDataSource {
         'size': size,
         'shopId': ?shopId,
       },
+      options: _livePriceOptions,
     );
     final raw = response.data;
     final data = raw is Map ? raw['data'] : null;

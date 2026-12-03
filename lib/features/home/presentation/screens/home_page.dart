@@ -9,6 +9,7 @@ import 'package:flutter_native_splash/flutter_native_splash.dart';
 import '../widgets/category_card.dart';
 import 'package:mytogetherapp/features/home/presentation/widgets/todays_overview_section.dart';
 import '../widgets/restaurants_nearby_section.dart';
+import '../widgets/flash_events_section.dart';
 import '../widgets/top_places_nearby_section.dart';
 import '../../../../core/utils/navigation_controller.dart';
 import '../../data/models/banner_image_dto.dart';
@@ -61,6 +62,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _bgImageUrl;
   String? _bgThemeName;
   int _refreshKey = 0;
+  int _flashVisit = 0;
+  bool _homeTabHidden = false;
   DateTime? _lastResumeRefreshAt;
   Timer? _titleTimer;
   final ValueNotifier<bool> _showThemeNameInAppBar = ValueNotifier<bool>(false);
@@ -147,7 +150,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (NavigationController.instance.currentIndex.value == 0) {
       _startTimers();
+      if (_homeTabHidden) {
+        _homeTabHidden = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _flashVisit++);
+        });
+      }
     } else {
+      _homeTabHidden = true;
       _stopTimers();
     }
   }
@@ -925,6 +935,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               key: ValueKey('coupons_$_refreshKey'),
                               title: context.tr('coupon.coupons_title'),
                               target: 'ALL',
+                            ),
+                            FlashEventsSection(
+                              key: ValueKey('flash_${_refreshKey}_$_flashVisit'),
+                              radiusKm: 20,
+                              // Restaurants Nearby already leaves 48 above its title.
+                              gapBelow: 8,
                             ),
                             RestaurantsNearbySection(
                               key: ValueKey('nearby_$_refreshKey'),

@@ -35,6 +35,8 @@ class NotificationModel {
       type = 'SYSTEM';
     } else if (mainType == 'SOCIAL') {
       type = subType ?? 'SOCIAL';
+    } else if (mainType == 'FLASH') {
+      type = subType ?? 'FLASH';
     } else {
       type = json['type']?.toString() ?? subType ?? 'GENERAL';
     }
@@ -50,6 +52,9 @@ class NotificationModel {
     );
     if (mainType == 'SOCIAL') {
       referenceId = _parseReferenceId(dataMap?['postId']) ?? referenceId;
+    }
+    if (mainType == 'FLASH') {
+      referenceId = _parseReferenceId(dataMap?['flashEventId']) ?? referenceId;
     }
 
     final sentAtRaw = json['createdAt'] ?? json['sentAt'];
@@ -87,6 +92,9 @@ class NotificationModel {
   bool get isSocialNotification =>
       (type == 'POST_LIKED' || type == 'POST_COMMENTED') &&
       referenceId != null;
+
+  /// A live flash sale has an hour or less left.
+  bool get isFlashSaleNotification => type == 'FLASH_SALE_ENDING';
 
   /// Shop chat messages (`mainType: CHAT`, `subType: NEW_MESSAGE`).
   bool get isChatNotification =>

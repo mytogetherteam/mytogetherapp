@@ -33,14 +33,15 @@ class RestaurantRepository {
 
   final RemoteRestaurantDataSource _remoteDataSource;
 
-  // Simple cache for nearby shops
-  List<Restaurant>? _cachedNearbyShops;
+  // Same-address nearby page, kept for 30 seconds.
   NearbyShopsPageResult? _cachedNearbyPageResult;
   String? _lastCacheKey;
   DateTime? _lastFetchTime;
 
-  // Cache for trending items
+  // Cache for trending items. Keyed by the pin so an address change
+  // does not reuse the previous neighbourhood for two minutes.
   TrendingSectionDto? _cachedTrending;
+  String? _trendingCacheKey;
   DateTime? _trendingLastFetch;
 
   // Cache for banners
@@ -219,6 +220,7 @@ class RestaurantRepository {
             radiusKm: radius,
             page: page + 1,
             size: size,
+            deliveryEnabled: deliveryEnabled,
           );
         } else {
           response = await SearchRepository.instance.searchNearby(
@@ -264,7 +266,6 @@ class RestaurantRepository {
       );
 
       // Update cache
-      _cachedNearbyShops = results;
       _cachedNearbyPageResult = pageResult;
       _lastCacheKey = cacheKey;
       _lastFetchTime = now;
@@ -273,17 +274,7 @@ class RestaurantRepository {
 
       return pageResult;
     } catch (e) {
-      // If we have a recent in-memory cache, return it silently
-      if (_cachedNearbyShops != null) {
-        return NearbyShopsPageResult(
-          restaurants: _cachedNearbyShops!,
-          page: page + 1,
-          lastPage: page + 1,
-          total: _cachedNearbyShops!.length,
-          pageSize: size,
-        );
-      }
-      // No cache — let the error propagate so the UI shows the retry card
+      // A failed request for this address must not reuse another address.
       rethrow;
     }
   }
@@ -302,12 +293,18 @@ class RestaurantRepository {
     var page = 1;
 
     while (true) {
+      final bool? deliveryEnabled = deliveryOnly
+          ? true
+          : visitOnly
+              ? false
+              : null;
       final response = await SearchRepository.instance.searchNearby(
         latitude: lat,
         longitude: lon,
         radiusKm: radius,
         page: page,
         size: fetchSize,
+        deliveryEnabled: deliveryEnabled,
       );
       all.addAll(
         response.shops
@@ -357,9 +354,17 @@ class RestaurantRepository {
     bool visitOnly = false,
   }) async {
     if (AuthService().isLoggedIn) {
+      final bool? deliveryEnabled = deliveryOnly
+          ? true
+          : visitOnly
+              ? false
+              : null;
       final response = await SearchRepository.instance.getPopularShops(
         page: page,
         size: size,
+        latitude: lat,
+        longitude: lon,
+        deliveryEnabled: deliveryEnabled,
       );
       final restaurants = await _prefetchAndReturn(
         applyOrderingFilter(
@@ -445,10 +450,18 @@ class RestaurantRepository {
     bool visitOnly = false,
   }) async {
     if (AuthService().isLoggedIn) {
+      final bool? deliveryEnabled = deliveryOnly
+          ? true
+          : visitOnly
+              ? false
+              : null;
       final response = await SearchRepository.instance.getTrendingShops(
         page: page,
         size: size,
         days: days,
+        latitude: lat,
+        longitude: lon,
+        deliveryEnabled: deliveryEnabled,
       );
       final restaurants = applyOrderingFilter(
         response.shops
@@ -617,9 +630,10 @@ class RestaurantRepository {
     int size = 20,
   }) async {
     final now = DateTime.now();
-    // Return cache if less than 2 minutes old AND it's the first page
+    final cacheKey = '$lat|$lon|$radiusKm|$size';
     if (page == 0 &&
         _cachedTrending != null &&
+        _trendingCacheKey == cacheKey &&
         _trendingLastFetch != null &&
         now.difference(_trendingLastFetch!).inSeconds < 120) {
       return _cachedTrending!;
@@ -636,6 +650,7 @@ class RestaurantRepository {
 
     if (page == 0) {
       _cachedTrending = result;
+      _trendingCacheKey = cacheKey;
       _trendingLastFetch = now;
     }
     return result;
@@ -1194,10 +1209,12 @@ class RestaurantRepository {
   /// geo food-tab feeds, discount deals). Does not touch banners, collections,
   /// shop profiles, or other non-location data.
   void clearNearbyCache() {
-    _cachedNearbyShops = null;
     _cachedNearbyPageResult = null;
     _lastCacheKey = null;
     _lastFetchTime = null;
+    _cachedTrending = null;
+    _trendingCacheKey = null;
+    _trendingLastFetch = null;
     _feedCache.removeWhere((key, _) => key.startsWith('food-tab-'));
     _feedCacheTime.removeWhere((key, _) => key.startsWith('food-tab-'));
     _cachedDiscountDeals = null;
@@ -1210,13 +1227,18 @@ class RestaurantRepository {
     if (shopId != null) {
       _feedCache.removeWhere((key, _) => key.startsWith('$shopId-'));
       _feedCacheTime.removeWhere((key, _) => key.startsWith('$shopId-'));
-      _cachedNearbyShops =
-          null; // Clear nearby shops as status might have changed
+      _cachedNearbyPageResult = null;
+      _lastCacheKey = null;
+      _lastFetchTime = null;
     } else {
       _feedCache.clear();
       _feedCacheTime.clear();
-      _cachedNearbyShops = null;
+      _cachedNearbyPageResult = null;
+      _lastCacheKey = null;
+      _lastFetchTime = null;
       _cachedTrending = null;
+      _trendingCacheKey = null;
+      _trendingLastFetch = null;
       _cachedBanners.clear();
       _bannersLastFetch = null;
       _cachedDiscountDeals = null;

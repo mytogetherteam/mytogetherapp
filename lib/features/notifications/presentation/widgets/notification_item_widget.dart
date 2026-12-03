@@ -110,6 +110,10 @@ class NotificationItemWidget extends StatelessWidget {
         iconData = Icons.chat_bubble_outline;
         iconColor = AppColors.primary;
         break;
+      case 'FLASH_SALE_ENDING':
+        iconData = Icons.local_offer_outlined;
+        iconColor = AppColors.primary;
+        break;
       default:
         iconData = Icons.notifications_none_outlined;
         iconColor = Colors.grey;

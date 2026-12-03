@@ -3,6 +3,7 @@ import 'package:mytogetherapp/core/localization/app_translations.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 
 import '../../../auth/data/repositories/user_location_repository.dart';
+import '../../../../core/location/location_refresh_mixin.dart';
 import '../../data/repositories/restaurant_repository.dart';
 import '../../data/shop_order_state_cache.dart';
 import '../../data/restaurant_data.dart' show Restaurant;
@@ -23,7 +24,8 @@ class TrendingShopsSection extends StatefulWidget {
   State<TrendingShopsSection> createState() => _TrendingShopsSectionState();
 }
 
-class _TrendingShopsSectionState extends State<TrendingShopsSection> {
+class _TrendingShopsSectionState extends State<TrendingShopsSection>
+    with LocationRefreshMixin {
   late Future<List<Restaurant>> _future;
   final Map<String, bool> _localFavorites = {};
   RestaurantOrderingFilter _filter = RestaurantOrderingFilter.delivery;
@@ -33,6 +35,13 @@ class _TrendingShopsSectionState extends State<TrendingShopsSection> {
     super.initState();
     ShopOrderStateCache.instance.addListener(_onShopOrderState);
     _future = _load();
+  }
+
+  @override
+  void onActiveLocationChanged() {
+    setState(() {
+      _future = _load();
+    });
   }
 
   void _onShopOrderState() {
@@ -47,11 +56,17 @@ class _TrendingShopsSectionState extends State<TrendingShopsSection> {
 
   Future<List<Restaurant>> _load() async {
     try {
-      // Shop list is global; coordinates are only used for distance labels.
       final coords =
           await UserLocationRepository.instance.resolveActiveCoordinates();
+      final visitOnly = _filter == RestaurantOrderingFilter.visitOnly;
       return await RestaurantRepository.instance
-          .getTrendingShops(lat: coords.lat, lon: coords.lon, size: 30)
+          .getTrendingShops(
+            lat: coords.lat,
+            lon: coords.lon,
+            size: 30,
+            deliveryOnly: !visitOnly,
+            visitOnly: visitOnly,
+          )
           .timeout(const Duration(seconds: 10));
     } catch (_) {
       return [];
@@ -135,7 +150,10 @@ class _TrendingShopsSectionState extends State<TrendingShopsSection> {
               selected: _filter,
               onChanged: (value) {
                 if (value == _filter) return;
-                setState(() => _filter = value);
+                setState(() {
+                  _filter = value;
+                  _future = _load();
+                });
               },
               padding: const EdgeInsets.symmetric(horizontal: 20),
             ),
