@@ -485,6 +485,7 @@ class NotificationService {
       importance: Importance.high,
       priority: Priority.high,
       icon: '@mipmap/launcher_icon',
+      color: const Color(0xFFED3973),
       playSound: true,
       showWhen: true,
     );
@@ -678,7 +679,8 @@ class NotificationService {
     }
 
     final subType = data['subType']?.toString().toUpperCase();
-    if (message != null && subType == 'FLASH_SALE_ENDING') {
+    if (message != null &&
+        (subType == 'FLASH_SALE_ENDING' || subType == 'FLASH_EVENT_STARTED')) {
       _navigateWhenReady((nav) {
         nav.popUntil((route) => route.isFirst);
         NavigationController.instance.goToFoodTab();

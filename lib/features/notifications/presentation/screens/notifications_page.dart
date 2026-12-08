@@ -86,7 +86,7 @@ class _NotificationsPageState extends State<NotificationsPage> with SingleTicker
       return;
     }
 
-    if (notification.isFlashSaleNotification) {
+    if (notification.isFlashNotification) {
       final navigator = Navigator.of(context);
       if (navigator.canPop()) navigator.pop();
       NavigationController.instance.goToFoodTab();

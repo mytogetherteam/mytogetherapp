@@ -76,7 +76,7 @@ class AnnouncementDetailSheet extends StatelessWidget {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                _formatDate(announcement.createdAt),
+                                _formatDate(announcement.shownAt),
                                 style: AppFonts.poppins(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
@@ -149,7 +149,7 @@ class AnnouncementDetailSheet extends StatelessWidget {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              _formatDate(announcement.createdAt),
+                              _formatDate(announcement.shownAt),
                               style: AppFonts.poppins(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,

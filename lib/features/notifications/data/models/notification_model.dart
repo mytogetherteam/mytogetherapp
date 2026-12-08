@@ -100,8 +100,9 @@ class NotificationModel {
   bool get isMarketplaceNotification =>
       type == 'MARKETPLACE_POST' && referenceId != null;
 
-  /// A live flash sale has an hour or less left.
-  bool get isFlashSaleNotification => type == 'FLASH_SALE_ENDING';
+  /// A flash drop or sale just started, or a sale is in its last hour.
+  bool get isFlashNotification =>
+      type == 'FLASH_SALE_ENDING' || type == 'FLASH_EVENT_STARTED';
 
   /// Shop chat messages (`mainType: CHAT`, `subType: NEW_MESSAGE`).
   bool get isChatNotification =>

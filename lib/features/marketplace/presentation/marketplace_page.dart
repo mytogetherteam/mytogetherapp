@@ -110,7 +110,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F6F8),
+      backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
@@ -120,17 +120,45 @@ class _MarketplacePageState extends State<MarketplacePage> {
           style: AppFonts.poppins(fontWeight: FontWeight.w700, fontSize: 18),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openCreate,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_a_photo_outlined),
-        label: Text(
-          context.tr('marketplace.sell'),
-          style: AppFonts.poppins(fontWeight: FontWeight.w600),
+      floatingActionButton: Material(
+        color: Colors.transparent,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: AppColors.primaryGradient,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.32),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: InkWell(
+            onTap: _openCreate,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.add_a_photo_outlined, color: Colors.white, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    context.tr('marketplace.sell'),
+                    style: AppFonts.poppins(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
       body: RefreshIndicator(
+        color: AppColors.primary,
         onRefresh: () => _load(reset: true),
         child: _buildBody(),
       ),
@@ -139,14 +167,14 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Widget _buildBody() {
     if (_loading && _posts.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator(color: AppColors.primary));
     }
     if (_error != null && _posts.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const SizedBox(height: 120),
-          Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey.shade400),
+          Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.primary.withValues(alpha: 0.45)),
           const SizedBox(height: 12),
           Center(
             child: TextButton(
@@ -162,7 +190,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(32, 96, 32, 32),
         children: [
-          Icon(Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
+          Icon(Icons.storefront_rounded, size: 64, color: AppColors.primary),
           const SizedBox(height: 16),
           Text(
             context.tr('marketplace.empty_title'),
@@ -178,20 +206,40 @@ class _MarketplacePageState extends State<MarketplacePage> {
         ],
       );
     }
-    return ListView.builder(
+    return CustomScrollView(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      itemCount: _posts.length + (_loadingMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= _posts.length) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
-        return _PostCard(post: _posts[index], onTap: () => _open(_posts[index]));
-      },
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.62,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => _PostCard(
+                post: _posts[index],
+                onTap: () => _open(_posts[index]),
+              ),
+              childCount: _posts.length,
+            ),
+          ),
+        ),
+        if (_loadingMore)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: 96),
+              child: Center(
+                child: CircularProgressIndicator(color: AppColors.primary),
+              ),
+            ),
+          )
+        else
+          const SliverToBoxAdapter(child: SizedBox(height: 88)),
+      ],
     );
   }
 }
@@ -205,99 +253,145 @@ class _PostCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final photo = post.photos.isEmpty ? null : post.photos.first;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: photo == null
-                    ? ColoredBox(
-                        color: const Color(0xFFF4F4F5),
-                        child: Icon(Icons.image_outlined, color: Colors.grey.shade400, size: 48),
-                      )
-                    : CachedNetworkImage(
-                        imageUrl: photo,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        placeholder: (_, _) => const ColoredBox(color: Color(0xFFF4F4F5)),
-                        errorWidget: (_, _, _) => const ColoredBox(
-                          color: Color(0xFFF4F4F5),
-                          child: Icon(Icons.image_not_supported_outlined),
+    return Material(
+      color: Colors.white,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: AppColors.primary.withValues(alpha: 0.12)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  photo == null
+                      ? ColoredBox(
+                          color: AppColors.primary.withValues(alpha: 0.08),
+                          child: Icon(
+                            Icons.image_outlined,
+                            color: AppColors.primary.withValues(alpha: 0.55),
+                            size: 36,
+                          ),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: photo,
+                          fit: BoxFit.cover,
+                          placeholder: (_, _) => ColoredBox(
+                            color: AppColors.primary.withValues(alpha: 0.06),
+                          ),
+                          errorWidget: (_, _, _) => ColoredBox(
+                            color: AppColors.primary.withValues(alpha: 0.08),
+                            child: Icon(
+                              Icons.image_not_supported_outlined,
+                              color: AppColors.primary.withValues(alpha: 0.55),
+                            ),
+                          ),
+                        ),
+                  if (post.priceLabel != null)
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          gradient: AppColors.primaryGradient,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          post.priceLabel!,
+                          style: AppFonts.poppins(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.1,
+                          ),
                         ),
                       ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            post.authorName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppFonts.poppins(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
-                              fontWeight: FontWeight.w500,
+                    ),
+                  if (post.photos.length > 1)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.photo_library_rounded, size: 12, color: Colors.white),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${post.photos.length}',
+                              style: AppFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                height: 1.1,
+                              ),
                             ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    post.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppFonts.poppins(
+                      fontSize: 13,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          post.authorName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppFonts.poppins(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                        if (post.priceLabel != null)
-                          Text(
-                            post.priceLabel!,
-                            style: AppFonts.poppins(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      post.description,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppFonts.poppins(fontSize: 15, height: 1.35, color: Colors.black87),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Icon(
-                          post.likedByMe ? Icons.favorite : Icons.favorite_border,
-                          size: 16,
-                          color: post.likedByMe ? AppColors.primary : Colors.grey.shade500,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${post.likeCount}',
-                          style: AppFonts.poppins(fontSize: 12, color: Colors.grey.shade600),
-                        ),
-                        const SizedBox(width: 14),
-                        Icon(Icons.chat_bubble_outline, size: 15, color: Colors.grey.shade500),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${post.commentCount}',
-                          style: AppFonts.poppins(fontSize: 12, color: Colors.grey.shade600),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                      Icon(
+                        post.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        size: 14,
+                        color: post.likedByMe ? AppColors.primary : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        '${post.likeCount}',
+                        style: AppFonts.poppins(fontSize: 11, color: Colors.grey.shade600),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

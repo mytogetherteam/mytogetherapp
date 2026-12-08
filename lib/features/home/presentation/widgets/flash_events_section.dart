@@ -17,12 +17,11 @@ import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:mytogetherapp/features/auth/data/repositories/user_location_repository.dart';
 
 import 'food_menu_item_card.dart';
-import 'image_skeleton_loader.dart';
 
-/// Live flash drops and live flash deals in one horizontal row.
+/// Live flash drops and live flash sales in one horizontal row.
 ///
-/// Guests see nothing. A signed-in user always sees the row: the dishes, or a
-/// retry when the load failed or came back empty.
+/// Guests see nothing. The row stays hidden until an event has started.
+/// A failed load still shows a retry.
 class FlashEventsSection extends StatefulWidget {
   final double radiusKm;
 
@@ -170,6 +169,8 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
     final indexById = <int, int>{};
     for (final event in raw) {
       if (event is! Map) continue;
+      final startsAt = _asDate(event['startTime']);
+      if (startsAt != null && startsAt.isAfter(DateTime.now())) continue;
       if (event['phase']?.toString() != 'LIVE') continue;
       final endsAt = _asDate(event['endTime']);
       final items = event['items'];
@@ -258,35 +259,18 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
             !snapshot.hasData &&
             !snapshot.hasError;
         final dishes = snapshot.data ?? const <_FlashDish>[];
+        if (waiting || (!snapshot.hasError && dishes.isEmpty)) {
+          return const SizedBox.shrink();
+        }
         final Widget body;
-        if (waiting) {
-          // Same height as the dish row, so Near Restaurant For you does not
-          // sit under Flash now and then jump down when the cards arrive.
-          final rowHeight = _rowHeight(context);
-          body = SizedBox(
-            height: rowHeight,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: 2,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (_, _) => ImageSkeletonLoader(
-                width: 160,
-                height: rowHeight,
-              ),
-            ),
-          );
-        } else if (snapshot.hasError || dishes.isEmpty) {
+        if (snapshot.hasError) {
           body = Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
             child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    snapshot.hasError
-                        ? userFacingError(snapshot.error!)
-                        : context.tr('home.flash_empty'),
+                    userFacingError(snapshot.error!),
                     style: AppFonts.poppins(
                       fontSize: 13,
                       color: Colors.black54,
@@ -416,9 +400,20 @@ class _FlashNowTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: ShaderMask(
+            shaderCallback: (bounds) =>
+                AppColors.primaryGradient.createShader(bounds),
+            child: const Icon(
+              Icons.bolt_rounded,
+              size: 22,
+              color: Colors.white,
+            ),
+          ),
+        ),
         Flexible(
           child: Text(
             context.tr('home.flash_now'),

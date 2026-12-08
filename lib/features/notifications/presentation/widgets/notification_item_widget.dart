@@ -20,7 +20,9 @@ class NotificationItemWidget extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          color: notification.read ? Colors.transparent : Colors.blue.withAlpha(20),
+          color: notification.read
+              ? Colors.transparent
+              : AppColors.primary.withValues(alpha: 0.08),
           border: Border(
             bottom: BorderSide(color: Colors.grey.shade200),
           ),
@@ -74,7 +76,7 @@ class NotificationItemWidget extends StatelessWidget {
                 height: 8,
                 margin: const EdgeInsets.only(left: 8, top: 4),
                 decoration: const BoxDecoration(
-                  color: Colors.blue,
+                  color: AppColors.primary,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -115,7 +117,8 @@ class NotificationItemWidget extends StatelessWidget {
         iconColor = AppColors.primary;
         break;
       case 'FLASH_SALE_ENDING':
-        iconData = Icons.local_offer_outlined;
+      case 'FLASH_EVENT_STARTED':
+        iconData = Icons.bolt_rounded;
         iconColor = AppColors.primary;
         break;
       default:

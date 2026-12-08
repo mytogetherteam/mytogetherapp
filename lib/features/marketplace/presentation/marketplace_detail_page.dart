@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
+import 'package:mytogetherapp/core/presentation/widgets/gradient_text.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 
@@ -20,6 +21,8 @@ class MarketplaceDetailPage extends StatefulWidget {
 class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
   final _repository = MarketplaceRepository();
   final _comment = TextEditingController();
+  final _gallery = PageController();
+  int _photoIndex = 0;
   MarketplacePost? _post;
   List<MarketplaceComment> _comments = [];
   bool _loading = true;
@@ -35,6 +38,7 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
   @override
   void dispose() {
     _comment.dispose();
+    _gallery.dispose();
     super.dispose();
   }
 
@@ -48,6 +52,7 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
       setState(() {
         _post = results[0] as MarketplacePost;
         _comments = results[1] as List<MarketplaceComment>;
+        if (_photoIndex >= (_post?.photos.length ?? 0)) _photoIndex = 0;
         _loading = false;
       });
     } catch (_) {
@@ -134,14 +139,16 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
                     children: [
                       if (post.photos.isEmpty)
                         const SizedBox(height: 24)
-                      else
+                      else ...[
                         SizedBox(
                           height: 360,
                           child: PageView.builder(
+                            controller: _gallery,
                             itemCount: post.photos.length,
+                            onPageChanged: (index) => setState(() => _photoIndex = index),
                             itemBuilder: (context, index) {
                               return ColoredBox(
-                                color: const Color(0xFFF4F4F5),
+                                color: AppColors.primary.withValues(alpha: 0.04),
                                 child: CachedNetworkImage(
                                   imageUrl: post.photos[index],
                                   fit: BoxFit.contain,
@@ -152,18 +159,78 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
                             },
                           ),
                         ),
+                        if (post.photos.length > 1) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              for (var i = 0; i < post.photos.length; i++)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                                  width: i == _photoIndex ? 16 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: i == _photoIndex
+                                        ? AppColors.primary
+                                        : AppColors.primary.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 64,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 20),
+                              itemCount: post.photos.length,
+                              separatorBuilder: (_, _) => const SizedBox(width: 8),
+                              itemBuilder: (context, index) {
+                                final selected = index == _photoIndex;
+                                return GestureDetector(
+                                  onTap: () {
+                                    _gallery.animateToPage(
+                                      index,
+                                      duration: const Duration(milliseconds: 220),
+                                      curve: Curves.easeOut,
+                                    );
+                                  },
+                                  child: Container(
+                                    width: 64,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: selected
+                                            ? AppColors.primary
+                                            : AppColors.primary.withValues(alpha: 0.15),
+                                        width: selected ? 2 : 1,
+                                      ),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: CachedNetworkImage(
+                                      imageUrl: post.photos[index],
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
                       Padding(
                         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (post.priceLabel != null)
-                              Text(
+                              GradientText(
                                 post.priceLabel!,
                                 style: AppFonts.poppins(
-                                  fontSize: 22,
+                                  fontSize: 24,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.primary,
                                 ),
                               ),
                             const SizedBox(height: 8),
@@ -206,8 +273,8 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
                               )
                             else if (_comments.isEmpty)
                               Text(
-                                '—',
-                                style: AppFonts.poppins(color: Colors.grey.shade500),
+                                context.tr('marketplace.no_comments'),
+                                style: AppFonts.poppins(color: Colors.grey.shade600, height: 1.35),
                               )
                             else
                               for (final comment in _comments)
@@ -251,11 +318,23 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
                             decoration: InputDecoration(
                               hintText: context.tr('marketplace.comment_hint'),
                               filled: true,
-                              fillColor: const Color(0xFFF6F6F8),
+                              fillColor: AppColors.primary.withValues(alpha: 0.05),
                               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide.none,
+                                borderSide: BorderSide(
+                                  color: AppColors.primary.withValues(alpha: 0.16),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide(
+                                  color: AppColors.primary.withValues(alpha: 0.16),
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: const BorderSide(color: AppColors.primary, width: 1.4),
                               ),
                             ),
                           ),

@@ -10,6 +10,8 @@ class AnnouncementModel {
   final String? audience;
   final Map<String, dynamic>? data;
   final DateTime createdAt;
+  final DateTime? sentAt;
+  final DateTime? scheduledAt;
   final bool isRead;
   final DateTime? readAt;
 
@@ -22,9 +24,15 @@ class AnnouncementModel {
     this.audience,
     this.data,
     required this.createdAt,
+    this.sentAt,
+    this.scheduledAt,
     required this.isRead,
     this.readAt,
   });
+
+  /// When the person received it. A scheduled announcement uses the send
+  /// time, not the time the admin wrote it.
+  DateTime get shownAt => sentAt ?? scheduledAt ?? createdAt;
 
   factory AnnouncementModel.fromJson(Map<String, dynamic> json) {
     final createdRaw = json['createdAt'];
@@ -42,9 +50,16 @@ class AnnouncementModel {
       createdAt: createdRaw != null
           ? DateTime.parse(createdRaw.toString())
           : DateTime.now(),
+      sentAt: _parseDate(json['sentAt']),
+      scheduledAt: _parseDate(json['scheduledAt']),
       isRead: json['isRead'] == true || json['read'] == true,
       readAt: readRaw != null ? DateTime.parse(readRaw.toString()) : null,
     );
+  }
+
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    return DateTime.tryParse(value.toString());
   }
 
   bool get showsFullImage =>
@@ -60,6 +75,8 @@ class AnnouncementModel {
       audience: audience,
       data: data,
       createdAt: createdAt,
+      sentAt: sentAt,
+      scheduledAt: scheduledAt,
       isRead: isRead ?? this.isRead,
       readAt: readAt ?? this.readAt,
     );
