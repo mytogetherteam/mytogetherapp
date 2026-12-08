@@ -230,7 +230,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
                                 ),
                               Expanded(
                                 child: Text(
-                                  _formatDate(item.createdAt),
+                                  _formatDate(item.shownAt),
                                   style: AppFonts.poppins(
                                     color: Colors.white.withValues(alpha: 0.9),
                                     fontSize: 12,

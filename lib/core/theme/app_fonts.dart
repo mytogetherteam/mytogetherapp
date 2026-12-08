@@ -34,6 +34,13 @@ class AppFonts {
   }) {
     final style = TextStyle(
       fontFamily: poppinsFamily,
+      // Poppins has no emoji glyphs. Without a fallback the phone draws a
+      // broken box in the text color (often the red dismiss wash).
+      fontFamilyFallback: const [
+        'Apple Color Emoji',
+        'Noto Color Emoji',
+        'Segoe UI Emoji',
+      ],
       color: color,
       backgroundColor: backgroundColor,
       fontSize: fontSize,

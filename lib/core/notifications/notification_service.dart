@@ -21,6 +21,7 @@ import 'package:mytogetherapp/features/chat/presentation/screens/chat_page.dart'
 import 'package:mytogetherapp/features/chat/presentation/widgets/in_app_chat_banner.dart';
 import 'package:mytogetherapp/core/utils/navigation_controller.dart';
 import 'package:mytogetherapp/features/social/presentation/screens/shared_post_page.dart';
+import 'package:mytogetherapp/features/marketplace/presentation/marketplace_detail_page.dart';
 import 'package:mytogetherapp/features/visa/data/services/thailand_alert_service.dart';
 
 class NotificationService {
@@ -484,6 +485,7 @@ class NotificationService {
       importance: Importance.high,
       priority: Priority.high,
       icon: '@mipmap/launcher_icon',
+      color: const Color(0xFFED3973),
       playSound: true,
       showWhen: true,
     );
@@ -581,6 +583,7 @@ class NotificationService {
       title: title,
       message: body,
       imageUrl: (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : null,
+      imageLayout: message.data['imageLayout']?.toString() ?? 'CARD',
       audience: message.data['audience']?.toString(),
       createdAt: DateTime.now(),
       isRead: false,
@@ -676,10 +679,25 @@ class NotificationService {
     }
 
     final subType = data['subType']?.toString().toUpperCase();
-    if (message != null && subType == 'FLASH_SALE_ENDING') {
+    if (message != null &&
+        (subType == 'FLASH_SALE_ENDING' || subType == 'FLASH_EVENT_STARTED')) {
       _navigateWhenReady((nav) {
         nav.popUntil((route) => route.isFirst);
         NavigationController.instance.goToFoodTab();
+      });
+      return;
+    }
+
+    final itemPostId = int.tryParse(data['itemPostId']?.toString() ?? '');
+    if (message != null &&
+        itemPostId != null &&
+        subType == 'MARKETPLACE_POST') {
+      _navigateWhenReady((nav) {
+        nav.push(
+          MaterialPageRoute(
+            builder: (_) => MarketplaceDetailPage(postId: itemPostId),
+          ),
+        );
       });
       return;
     }

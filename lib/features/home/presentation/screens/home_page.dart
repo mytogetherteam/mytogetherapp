@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/theme/app_colors.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 import '../widgets/category_card.dart';
@@ -26,7 +25,7 @@ import 'package:mytogetherapp/features/auth/presentation/screens/auth_entry_page
 import 'package:mytogetherapp/features/currency_exchange/presentation/screens/currency_exchange_page.dart';
 import 'package:mytogetherapp/features/visa/presentation/screens/visa_page.dart';
 import 'places_list_page.dart';
-import 'package:mytogetherapp/features/jobs/presentation/screens/jobs_list_page.dart';
+import 'package:mytogetherapp/features/marketplace/presentation/marketplace_page.dart';
 import 'package:mytogetherapp/features/cart/presentation/widgets/active_order_bar.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
@@ -943,16 +942,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   CategoryCard(
-                                    title: context.tr('home.category_jobs'),
-                                    assetPath:
-                                        'assets/images/services/jobs_3d.png',
-                                    onTap: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            const JobsListPage(),
-                                      ),
-                                    ),
+                                    title: context.tr('home.category_marketplace'),
+                                    icon: Icons.storefront_rounded,
+                                    onTap: () {
+                                      if (GuestAuthGuard.isGuest) {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const AuthEntryPage(),
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) =>
+                                              const MarketplacePage(),
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ),

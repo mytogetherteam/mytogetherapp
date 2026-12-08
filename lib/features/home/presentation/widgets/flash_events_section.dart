@@ -30,11 +30,11 @@ import 'menu_item_discount_badge.dart';
 import 'order_unavailability_ui.dart';
 
 /// Live flash drops and live flash deals presented as a high-impact
-/// TikTok Shop / Lazada style Flash Sale highlight banner with adaptive
-/// 1-item spotlight, 2-item balanced grid, and 3+ horizontal carousel layouts.
+/// Obsidian-Velvet Luxury Flash Drop banner with adaptive 1-item spotlight,
+/// 2-item balanced grid, and 3+ horizontal carousel layouts.
 ///
-/// Guests see nothing. A signed-in user always sees the row: the dishes, or a
-/// retry when the load failed or came back empty.
+/// Guests see nothing. The row stays hidden until an event has started.
+/// A failed load still shows a retry.
 class FlashEventsSection extends StatefulWidget {
   final double radiusKm;
   final double topGap;
@@ -196,6 +196,8 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
     final indexById = <int, int>{};
     for (final event in raw) {
       if (event is! Map) continue;
+      final startsAt = _asDate(event['startTime']);
+      if (startsAt != null && startsAt.isAfter(DateTime.now())) continue;
       if (event['phase']?.toString() != 'LIVE') continue;
       final endsAt = _asDate(event['endTime']);
       final items = event['items'];
@@ -318,12 +320,15 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
             !snapshot.hasData &&
             !snapshot.hasError;
         final dishes = snapshot.data ?? const <_FlashDish>[];
+        if (waiting || (!snapshot.hasError && dishes.isEmpty)) {
+          return const SizedBox.shrink();
+        }
         final span = snapshot.hasError ? null : _endSpan(dishes);
 
-        // Compact, unobtrusive fallback when empty or errored
-        if (!waiting && (snapshot.hasError || dishes.isEmpty)) {
+        // Compact retry fallback only when loading fails (hidden when simply empty).
+        if (snapshot.hasError) {
           return Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, widget.gapBelow),
+            padding: EdgeInsets.fromLTRB(16, widget.topGap, 16, widget.gapBelow),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -350,9 +355,7 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
                   children: [
                     Expanded(
                       child: Text(
-                        snapshot.hasError
-                            ? userFacingError(snapshot.error!)
-                            : context.tr('home.flash_empty'),
+                        userFacingError(snapshot.error!),
                         style: AppFonts.poppins(
                           fontSize: 13,
                           color: const Color(0xFF6B7280),
@@ -381,29 +384,7 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
 
         final rowHeight = _rowHeight(context);
         final Widget content;
-        if (waiting) {
-          content = SizedBox(
-            height: rowHeight,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
-              itemCount: 3,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (_, _) => ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  width: 176,
-                  color: Colors.white,
-                  child: ImageSkeletonLoader(
-                    width: 176,
-                    height: rowHeight,
-                  ),
-                ),
-              ),
-            ),
-          );
-        } else if (dishes.length == 1) {
+        if (dishes.length == 1) {
           // Single live flash deal -> Full-width VIP Hero Spotlight Card (zero empty void!)
           content = Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
