@@ -69,6 +69,39 @@ class MarketplaceRepository {
     return post;
   }
 
+  Future<MarketplacePost> update({
+    required int id,
+    required String description,
+    required List<PickedImage> newPhotos,
+    required List<int> removePhotoIds,
+    double? price,
+  }) async {
+    final form = FormData();
+    form.fields.add(const MapEntry('type', 'MARKET'));
+    form.fields.add(MapEntry('description', description));
+    form.fields.add(
+      MapEntry('price', price != null && price > 0 ? price.toString() : '0'),
+    );
+    for (final photoId in removePhotoIds) {
+      form.fields.add(MapEntry('removePhotoIds', photoId.toString()));
+    }
+    for (final photo in newPhotos) {
+      form.files.add(MapEntry('photos', photo.toMultipartFile()));
+    }
+    final response = await _dio.patch(
+      '${ApiClient.apiPrefix}/user/item-posts/$id',
+      data: form,
+    );
+    final post = ApiResponseUtils.parseDataObject(
+      response.data,
+      MarketplacePost.fromJson,
+    );
+    if (post == null) {
+      throw Exception('Could not read the updated post');
+    }
+    return post;
+  }
+
   Future<({bool liked, int likeCount})> toggleLike(int id) async {
     final response = await _dio.post(
       '${ApiClient.apiPrefix}/user/item-posts/$id/like',

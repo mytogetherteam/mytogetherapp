@@ -1,11 +1,19 @@
 import 'package:mytogetherapp/core/utils/file_url_util.dart';
 
+class MarketplacePhoto {
+  final int id;
+  final String url;
+
+  const MarketplacePhoto({required this.id, required this.url});
+}
+
 class MarketplacePost {
   final int id;
   final String description;
   final double? price;
+  final int? authorId;
   final String authorName;
-  final List<String> photos;
+  final List<MarketplacePhoto> photoItems;
   final int likeCount;
   final int commentCount;
   final bool likedByMe;
@@ -15,13 +23,16 @@ class MarketplacePost {
     required this.id,
     required this.description,
     required this.price,
+    required this.authorId,
     required this.authorName,
-    required this.photos,
+    required this.photoItems,
     required this.likeCount,
     required this.commentCount,
     required this.likedByMe,
     required this.createdAt,
   });
+
+  List<String> get photos => [for (final photo in photoItems) photo.url];
 
   String? get priceLabel {
     final value = price;
@@ -34,17 +45,26 @@ class MarketplacePost {
   factory MarketplacePost.fromJson(Map<String, dynamic> json) {
     final user = json['user'];
     String name = '';
+    int? authorId;
     if (user is Map) {
+      authorId = (user['id'] as num?)?.toInt();
       name = user['name']?.toString().trim() ?? '';
       if (name.isEmpty) name = user['username']?.toString().trim() ?? '';
     }
-    final photos = <String>[];
+    authorId ??= (json['userId'] as num?)?.toInt();
+    final photos = <MarketplacePhoto>[];
     final rawPhotos = json['photos'];
     if (rawPhotos is List) {
       for (final photo in rawPhotos) {
         if (photo is Map) {
           final url = FileUrlUtil.resolve(photo['url']);
-          if (url.isNotEmpty) photos.add(url);
+          if (url.isEmpty) continue;
+          photos.add(
+            MarketplacePhoto(
+              id: (photo['id'] as num?)?.toInt() ?? 0,
+              url: url,
+            ),
+          );
         }
       }
     }
@@ -55,8 +75,9 @@ class MarketplacePost {
       id: (json['id'] as num).toInt(),
       description: json['description']?.toString() ?? '',
       price: price,
+      authorId: authorId,
       authorName: name.isEmpty ? 'MyTogether' : name,
-      photos: photos,
+      photoItems: photos,
       likeCount: (json['likeCount'] as num?)?.toInt() ?? 0,
       commentCount: (json['commentCount'] as num?)?.toInt() ?? 0,
       likedByMe: json['likedByMe'] == true,
@@ -75,8 +96,9 @@ class MarketplacePost {
       id: id,
       description: description,
       price: price,
+      authorId: authorId,
       authorName: authorName,
-      photos: photos,
+      photoItems: photoItems,
       likeCount: likeCount ?? this.likeCount,
       commentCount: commentCount ?? this.commentCount,
       likedByMe: likedByMe ?? this.likedByMe,

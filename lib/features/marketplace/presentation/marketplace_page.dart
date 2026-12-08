@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
@@ -26,6 +28,8 @@ class _MarketplacePageState extends State<MarketplacePage> {
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _error;
+  final Set<int> _pendingLikes = {};
+  final Map<int, int> _likeToken = {};
 
   @override
   void initState() {
@@ -52,6 +56,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _error = null;
         _page = 1;
         _hasMore = true;
@@ -68,8 +73,7 @@ class _MarketplacePageState extends State<MarketplacePage> {
           _posts
             ..clear()
             ..addAll(items);
-        }
-        else {
+        } else {
           final seen = _posts.map((p) => p.id).toSet();
           _posts.addAll(items.where((p) => seen.add(p.id)));
         }
@@ -97,14 +101,62 @@ class _MarketplacePageState extends State<MarketplacePage> {
     if (created == true) _load(reset: true);
   }
 
+  Future<void> _like(MarketplacePost post) async {
+    if (!_pendingLikes.add(post.id)) return;
+    final index = _posts.indexWhere((item) => item.id == post.id);
+    if (index < 0) {
+      _pendingLikes.remove(post.id);
+      return;
+    }
+    final token = _likeToken[post.id] ?? 0;
+    final nextLiked = !post.likedByMe;
+    final previousLiked = post.likedByMe;
+    final previousCount = post.likeCount;
+    setState(() {
+      _posts[index] = _posts[index].copyWith(
+        likedByMe: nextLiked,
+        likeCount: (previousCount + (nextLiked ? 1 : -1)).clamp(0, 999999),
+      );
+    });
+    try {
+      final result = await _repository.toggleLike(post.id);
+      if (!mounted || (_likeToken[post.id] ?? 0) != token) return;
+      setState(() {
+        final current = _posts.indexWhere((item) => item.id == post.id);
+        if (current < 0) return;
+        _posts[current] = _posts[current].copyWith(
+          likedByMe: result.liked,
+          likeCount: result.likeCount,
+        );
+      });
+    } catch (_) {
+      if (!mounted || (_likeToken[post.id] ?? 0) != token) return;
+      setState(() {
+        final current = _posts.indexWhere((item) => item.id == post.id);
+        if (current < 0) return;
+        _posts[current] = _posts[current].copyWith(
+          likedByMe: previousLiked,
+          likeCount: previousCount,
+        );
+      });
+    } finally {
+      _pendingLikes.remove(post.id);
+    }
+  }
+
   Future<void> _open(MarketplacePost post) async {
-    await Navigator.push(
+    _likeToken[post.id] = (_likeToken[post.id] ?? 0) + 1;
+    final updated = await Navigator.push<MarketplacePost>(
       context,
       MaterialPageRoute(
         builder: (_) => MarketplaceDetailPage(postId: post.id, initial: post),
       ),
     );
-    if (mounted) _load(reset: true);
+    if (!mounted || updated == null) return;
+    setState(() {
+      final index = _posts.indexWhere((item) => item.id == updated.id);
+      if (index >= 0) _posts[index] = updated;
+    });
   }
 
   @override
@@ -142,7 +194,11 @@ class _MarketplacePageState extends State<MarketplacePage> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.add_a_photo_outlined, color: Colors.white, size: 20),
+                  const Icon(
+                    Icons.add_a_photo_outlined,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
                   Text(
                     context.tr('marketplace.sell'),
@@ -167,19 +223,25 @@ class _MarketplacePageState extends State<MarketplacePage> {
 
   Widget _buildBody() {
     if (_loading && _posts.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: AppColors.primary));
+      return const Center(
+        child: CircularProgressIndicator(color: AppColors.primary),
+      );
     }
     if (_error != null && _posts.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const SizedBox(height: 120),
-          Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.primary.withValues(alpha: 0.45)),
+          Icon(
+            Icons.wifi_off_rounded,
+            size: 48,
+            color: AppColors.primary.withValues(alpha: 0.45),
+          ),
           const SizedBox(height: 12),
           Center(
             child: TextButton(
               onPressed: () => _load(reset: true),
-              child: const Text('Retry'),
+              child: Text(context.tr('common.retry')),
             ),
           ),
         ],
@@ -201,7 +263,11 @@ class _MarketplacePageState extends State<MarketplacePage> {
           Text(
             context.tr('marketplace.empty_sub'),
             textAlign: TextAlign.center,
-            style: AppFonts.poppins(fontSize: 14, color: Colors.grey.shade600, height: 1.4),
+            style: AppFonts.poppins(
+              fontSize: 14,
+              color: Colors.grey.shade600,
+              height: 1.4,
+            ),
           ),
         ],
       );
@@ -217,12 +283,13 @@ class _MarketplacePageState extends State<MarketplacePage> {
               crossAxisCount: 2,
               mainAxisSpacing: 14,
               crossAxisSpacing: 12,
-              childAspectRatio: 0.62,
+              childAspectRatio: 0.56,
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) => _PostCard(
                 post: _posts[index],
                 onTap: () => _open(_posts[index]),
+                onLike: () => _like(_posts[index]),
               ),
               childCount: _posts.length,
             ),
@@ -244,15 +311,95 @@ class _MarketplacePageState extends State<MarketplacePage> {
   }
 }
 
-class _PostCard extends StatelessWidget {
-  const _PostCard({required this.post, required this.onTap});
+class _PostCard extends StatefulWidget {
+  const _PostCard({
+    required this.post,
+    required this.onTap,
+    required this.onLike,
+  });
 
   final MarketplacePost post;
   final VoidCallback onTap;
+  final VoidCallback onLike;
+
+  @override
+  State<_PostCard> createState() => _PostCardState();
+}
+
+class _PostCardState extends State<_PostCard> {
+  Timer? _timer;
+  int _index = 0;
+
+  MarketplacePost get post => widget.post;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != post.id ||
+        oldWidget.post.photos.length != post.photos.length) {
+      _index = 0;
+      _schedule();
+    }
+  }
+
+  @override
+  void deactivate() {
+    _timer?.cancel();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _arm(const Duration(milliseconds: 3200));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _arm(Duration delay) {
+    _timer?.cancel();
+    if (post.photos.length < 2) return;
+    _timer = Timer(delay, _advance);
+  }
+
+  void _schedule() {
+    _arm(Duration(milliseconds: 2600 + (post.id % 5) * 400));
+  }
+
+  void _advance() {
+    if (!mounted || post.photos.length < 2) return;
+    if (TickerMode.valuesOf(context).enabled) {
+      setState(() => _index = (_index + 1) % post.photos.length);
+    }
+    _arm(const Duration(milliseconds: 3200));
+  }
+
+  void _hold(bool down) {
+    if (down) {
+      _timer?.cancel();
+    } else {
+      _arm(const Duration(milliseconds: 3200));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final photo = post.photos.isEmpty ? null : post.photos.first;
+    final photos = post.photos;
+    final showIndex = photos.isEmpty ? 0 : _index.clamp(0, photos.length - 1);
+    final photo = photos.isEmpty ? null : photos[showIndex];
+    final upcoming = photos.length < 2
+        ? null
+        : photos[(showIndex + 1) % photos.length];
     return Material(
       color: Colors.white,
       elevation: 0,
@@ -261,137 +408,250 @@ class _PostCard extends StatelessWidget {
         side: BorderSide(color: AppColors.primary.withValues(alpha: 0.12)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  photo == null
-                      ? ColoredBox(
-                          color: AppColors.primary.withValues(alpha: 0.08),
-                          child: Icon(
-                            Icons.image_outlined,
-                            color: AppColors.primary.withValues(alpha: 0.55),
-                            size: 36,
-                          ),
-                        )
-                      : CachedNetworkImage(
-                          imageUrl: photo,
-                          fit: BoxFit.cover,
-                          placeholder: (_, _) => ColoredBox(
-                            color: AppColors.primary.withValues(alpha: 0.06),
-                          ),
-                          errorWidget: (_, _, _) => ColoredBox(
-                            color: AppColors.primary.withValues(alpha: 0.08),
-                            child: Icon(
-                              Icons.image_not_supported_outlined,
-                              color: AppColors.primary.withValues(alpha: 0.55),
-                            ),
-                          ),
-                        ),
-                  if (post.priceLabel != null)
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          gradient: AppColors.primaryGradient,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          post.priceLabel!,
-                          style: AppFonts.poppins(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            height: 1.1,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (post.photos.length > 1)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.photo_library_rounded, size: 12, color: Colors.white),
-                            const SizedBox(width: 3),
-                            Text(
-                              '${post.photos.length}',
-                              style: AppFonts.poppins(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                                height: 1.1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: widget.onTap,
+              onTapDown: (_) => _hold(true),
+              onTapUp: (_) => _hold(false),
+              onTapCancel: () => _hold(false),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    post.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppFonts.poppins(
-                      fontSize: 13,
-                      height: 1.3,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black87,
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        photo == null
+                            ? ColoredBox(
+                                color: AppColors.primary.withValues(
+                                  alpha: 0.08,
+                                ),
+                                child: Icon(
+                                  Icons.image_outlined,
+                                  color: AppColors.primary.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                  size: 36,
+                                ),
+                              )
+                            : AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 420),
+                                switchInCurve: Curves.easeOut,
+                                switchOutCurve: Curves.easeIn,
+                                child: _CoverImage(
+                                  key: ValueKey(photo),
+                                  url: photo,
+                                ),
+                              ),
+                        if (upcoming != null)
+                          Offstage(child: _CoverImage(url: upcoming)),
+                        if (post.priceLabel != null)
+                          Positioned(
+                            left: 8,
+                            bottom: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: AppColors.primaryGradient,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                post.priceLabel!,
+                                style: AppFonts.poppins(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (photos.length > 1) ...[
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${showIndex + 1}/${photos.length}',
+                                style: AppFonts.poppins(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: post.priceLabel == null ? 8 : 34,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (var i = 0; i < photos.length; i++)
+                                        AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 220,
+                                          ),
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 2,
+                                          ),
+                                          width: i == showIndex ? 12 : 5,
+                                          height: 5,
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(
+                                              alpha: i == showIndex ? 1 : 0.55,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              5,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          post.authorName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppFonts.poppins(
-                            fontSize: 11,
-                            color: Colors.grey.shade600,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                    child: Text(
+                      post.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppFonts.poppins(
+                        fontSize: 13,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black87,
                       ),
-                      Icon(
-                        post.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        size: 14,
-                        color: post.likedByMe ? AppColors.primary : Colors.grey.shade500,
-                      ),
-                      const SizedBox(width: 2),
-                      Text(
-                        '${post.likeCount}',
-                        style: AppFonts.poppins(fontSize: 11, color: Colors.grey.shade600),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
             ),
-          ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: widget.onTap,
+                    behavior: HitTestBehavior.opaque,
+                    child: Text(
+                      post.authorName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppFonts.poppins(
+                        fontSize: 11,
+                        color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+                Material(
+                  color: post.likedByMe
+                      ? AppColors.primary.withValues(alpha: 0.12)
+                      : const Color(0xFFF4F6F8),
+                  borderRadius: BorderRadius.circular(20),
+                  child: InkWell(
+                    onTap: widget.onLike,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            post.likedByMe
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            size: 16,
+                            color: post.likedByMe
+                                ? AppColors.primary
+                                : Colors.grey.shade700,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${post.likeCount}',
+                            style: AppFonts.poppins(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: post.likedByMe
+                                  ? AppColors.primary
+                                  : Colors.grey.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CoverImage extends StatelessWidget {
+  const _CoverImage({super.key, required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      child: CachedNetworkImage(
+        imageUrl: url,
+        fit: BoxFit.cover,
+        fadeInDuration: const Duration(milliseconds: 180),
+        placeholder: (_, _) =>
+            ColoredBox(color: AppColors.primary.withValues(alpha: 0.06)),
+        errorWidget: (_, _, _) => ColoredBox(
+          color: AppColors.primary.withValues(alpha: 0.08),
+          child: Icon(
+            Icons.image_not_supported_outlined,
+            color: AppColors.primary.withValues(alpha: 0.55),
+          ),
         ),
       ),
     );
