@@ -6,6 +6,7 @@ import 'package:mytogetherapp/core/theme/app_colors.dart';
 class CategoryCard extends StatelessWidget {
   final String title;
   final String assetPath;
+  final IconData? icon;
   final String? badgeText;
   final bool isAnimatedBadge;
   final bool isComingSoon;
@@ -16,7 +17,8 @@ class CategoryCard extends StatelessWidget {
   const CategoryCard({
     super.key,
     required this.title,
-    required this.assetPath,
+    this.assetPath = '',
+    this.icon,
     this.badgeText,
     this.isAnimatedBadge = false,
     this.isComingSoon = false,
@@ -58,14 +60,16 @@ class CategoryCard extends StatelessWidget {
                   children: [
                     // Icon Section
                     Center(
-                      child: Image.asset(
-                        assetPath,
-                        width: 60, // Slightly reduced to prevent overflow
-                        height: 60,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) =>
-                          const Icon(Icons.apps, size: 40, color: Colors.grey),
-                      ),
+                      child: icon != null
+                          ? Icon(icon, size: 46, color: AppColors.primary)
+                          : Image.asset(
+                              assetPath,
+                              width: 60,
+                              height: 60,
+                              fit: BoxFit.contain,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const Icon(Icons.apps, size: 40, color: Colors.grey),
+                            ),
                     ),
                     const SizedBox(height: 8),
                     // Title Section

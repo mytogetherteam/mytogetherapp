@@ -52,6 +52,10 @@ class NotificationModel {
     );
     if (mainType == 'SOCIAL') {
       referenceId = _parseReferenceId(dataMap?['postId']) ?? referenceId;
+      if (subType == 'MARKETPLACE_POST') {
+        referenceId =
+            _parseReferenceId(dataMap?['itemPostId']) ?? referenceId;
+      }
     }
     if (mainType == 'FLASH') {
       referenceId = _parseReferenceId(dataMap?['flashEventId']) ?? referenceId;
@@ -92,6 +96,9 @@ class NotificationModel {
   bool get isSocialNotification =>
       (type == 'POST_LIKED' || type == 'POST_COMMENTED') &&
       referenceId != null;
+
+  bool get isMarketplaceNotification =>
+      type == 'MARKETPLACE_POST' && referenceId != null;
 
   /// A live flash sale has an hour or less left.
   bool get isFlashSaleNotification => type == 'FLASH_SALE_ENDING';

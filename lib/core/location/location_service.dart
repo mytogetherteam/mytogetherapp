@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'gps_reporter.dart';
 import 'location_search_service.dart';
 
 enum LocationUnavailableReason {
@@ -46,6 +47,8 @@ class LocationService {
   }) async {
     if (!forceRefresh && _cachedPosition != null && !_cachedIsFallback) {
       lastUnavailableReason = null;
+      // A fix taken before login still has to be reported once the user is in.
+      GpsReporter.report(_cachedPosition!.latitude, _cachedPosition!.longitude);
       return _cachedPosition!;
     }
 
@@ -144,7 +147,9 @@ class LocationService {
     _cachedIsFallback = isFallback;
     if (isFallback) {
       _currentAddress = null;
+      return;
     }
+    GpsReporter.report(position.latitude, position.longitude);
   }
 
   Future<void> _reverseGeocode(double latitude, double longitude) async {

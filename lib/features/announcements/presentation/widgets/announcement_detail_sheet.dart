@@ -60,6 +60,71 @@ class AnnouncementDetailSheet extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                      if (announcement.showsFullImage) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 48, 24, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              GradientText(
+                                announcement.title,
+                                style: AppFonts.poppins(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.25,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _formatDate(announcement.createdAt),
+                                style: AppFonts.poppins(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
+                              if (announcement.message.trim().isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  announcement.message,
+                                  style: AppFonts.poppins(
+                                    fontSize: 15,
+                                    height: 1.6,
+                                    color: Colors.grey.shade800,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        ColoredBox(
+                          color: const Color(0xFFF4F4F5),
+                          child: CachedNetworkImage(
+                            imageUrl: _getFullImageUrl(announcement.imageUrl!),
+                            width: double.infinity,
+                            height: MediaQuery.sizeOf(context).height * 0.55,
+                            fit: BoxFit.contain,
+                            placeholder: (context, url) => const SizedBox(
+                              height: 180,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ),
+                            ),
+                            errorWidget: (context, url, error) => SizedBox(
+                              height: 120,
+                              child: Icon(
+                                Icons.image_not_supported_outlined,
+                                color: Colors.grey.shade400,
+                                size: 48,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
                       if (hasImage)
                         _buildImageHeader(context)
                       else
@@ -103,6 +168,7 @@ class AnnouncementDetailSheet extends StatelessWidget {
                           ],
                         ),
                       ),
+                      ],
                     ],
                   ),
                 ),

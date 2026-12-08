@@ -181,7 +181,9 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             onTap: () => _openDetail(item),
             child: Opacity(
               opacity: item.isRead ? 0.75 : 1.0,
-              child: Container(
+              child: item.showsFullImage
+                  ? _buildFullCard(item)
+                  : Container(
                 height: 150,
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
@@ -271,6 +273,110 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Whole picture, with the title and message in a panel above it so the
+  /// photo is never cropped or covered.
+  Widget _buildFullCard(AnnouncementModel item) {
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (!item.isRead)
+                      Container(
+                        width: 8,
+                        height: 8,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    Expanded(
+                      child: Text(
+                        _formatDate(item.createdAt),
+                        style: AppFonts.poppins(
+                          color: Colors.grey.shade600,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  item.title,
+                  style: AppFonts.poppins(
+                    color: Colors.black87,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                    height: 1.3,
+                  ),
+                ),
+                if (item.message.trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    item.message,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppFonts.poppins(
+                      color: Colors.grey.shade800,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          ColoredBox(
+            color: const Color(0xFFF4F4F5),
+            child: CachedNetworkImage(
+              fadeInDuration: Duration.zero,
+              fadeOutDuration: Duration.zero,
+              imageUrl: item.imageUrl!,
+              width: double.infinity,
+              height: 320,
+              fit: BoxFit.contain,
+              placeholder: (context, url) => const SizedBox(
+                height: 180,
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              ),
+              errorWidget: (context, url, error) => const SizedBox(
+                height: 120,
+                child: Icon(Icons.image_not_supported_outlined),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

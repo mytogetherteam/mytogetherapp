@@ -5,6 +5,8 @@ class AnnouncementModel {
   final String title;
   final String message;
   final String? imageUrl;
+  /// CARD crops the banner. FULL shows the whole picture with text above it.
+  final String imageLayout;
   final String? audience;
   final Map<String, dynamic>? data;
   final DateTime createdAt;
@@ -16,6 +18,7 @@ class AnnouncementModel {
     required this.title,
     required this.message,
     this.imageUrl,
+    this.imageLayout = 'CARD',
     this.audience,
     this.data,
     required this.createdAt,
@@ -31,6 +34,7 @@ class AnnouncementModel {
       title: json['title']?.toString() ?? '',
       message: json['message']?.toString() ?? json['body']?.toString() ?? '',
       imageUrl: (json['imageUrl'] ?? json['image_url'])?.toString(),
+      imageLayout: json['imageLayout']?.toString() ?? 'CARD',
       audience: json['audience']?.toString(),
       data: json['data'] is Map<String, dynamic>
           ? json['data'] as Map<String, dynamic>
@@ -43,12 +47,16 @@ class AnnouncementModel {
     );
   }
 
+  bool get showsFullImage =>
+      imageLayout == 'FULL' && imageUrl != null && imageUrl!.isNotEmpty;
+
   AnnouncementModel copyWith({bool? isRead, DateTime? readAt}) {
     return AnnouncementModel(
       id: id,
       title: title,
       message: message,
       imageUrl: imageUrl,
+      imageLayout: imageLayout,
       audience: audience,
       data: data,
       createdAt: createdAt,
