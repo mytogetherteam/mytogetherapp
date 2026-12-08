@@ -40,6 +40,8 @@ class CouponShop {
   final String? nameMm;
   final String? nameTh;
   final String? slug;
+  final String? logoUrl;
+  final String? coverUrl;
 
   const CouponShop({
     required this.id,
@@ -47,6 +49,8 @@ class CouponShop {
     this.nameMm,
     this.nameTh,
     this.slug,
+    this.logoUrl,
+    this.coverUrl,
   });
 
   factory CouponShop.fromJson(Map<String, dynamic> json) => CouponShop(
@@ -55,7 +59,26 @@ class CouponShop {
     nameMm: json['nameMm']?.toString(),
     nameTh: json['nameTh']?.toString(),
     slug: json['slug']?.toString(),
+    logoUrl: json['logoUrl']?.toString(),
+    coverUrl: json['coverUrl']?.toString() ?? json['bannerUrl']?.toString(),
   );
+}
+
+/// Resolved shop visuals & metadata cached client-side for coupon cards/banners.
+class CouponShopMedia {
+  final String? logoUrl;
+  final String? bannerUrl;
+  final String? category;
+  final double? rating;
+  final bool isVerified;
+
+  const CouponShopMedia({
+    this.logoUrl,
+    this.bannerUrl,
+    this.category,
+    this.rating,
+    this.isVerified = false,
+  });
 }
 
 /// A coupon the user can apply to a pending order, with the previewed discount.
@@ -391,19 +414,39 @@ class CouponService {
         .toList();
   }
 
-  /// In-memory cache of resolved shop logo URLs, keyed by shopId.
-  final Map<int, Future<String?>> _shopLogoCache = {};
+  /// In-memory cache of resolved shop media (logo, banner, metadata), keyed by shopId.
+  final Map<int, Future<CouponShopMedia?>> _shopMediaCache = {};
 
-  Future<String?> fetchShopLogo(int shopId) {
-    return _shopLogoCache.putIfAbsent(shopId, () async {
+  /// Fetches and caches the shop's real logo, banner/cover photo, and metadata
+  /// via the shop-profile endpoint. Shared by [fetchShopLogo] so each shop is
+  /// fetched at most once per session.
+  Future<CouponShopMedia?> fetchShopMedia(int shopId) {
+    return _shopMediaCache.putIfAbsent(shopId, () async {
       try {
         final shop = await SearchRepository.instance.getShopProfileById(shopId);
-        return _resolveImageUrl(shop?.logoUrl ?? shop?.coverUrl);
+        if (shop == null) return null;
+        final logo = _resolveImageUrl(shop.logoUrl ?? shop.coverUrl);
+        final banner = _resolveImageUrl(shop.bannerImageUrl ?? shop.coverUrl);
+        return CouponShopMedia(
+          logoUrl: logo,
+          bannerUrl: banner,
+          category: shop.category,
+          rating: shop.rating > 0 ? shop.rating : null,
+          isVerified: shop.isVerified,
+        );
       } catch (_) {
         return null;
       }
     });
   }
+
+  Future<String?> fetchShopLogo(int shopId) async {
+    final media = await fetchShopMedia(shopId);
+    return media?.logoUrl;
+  }
+
+  /// Resolves a relative or absolute media path into a full image URL.
+  static String? resolveImageUrl(String? path) => _resolveImageUrl(path);
 
   static String? _resolveImageUrl(String? path) {
     if (path == null) return null;

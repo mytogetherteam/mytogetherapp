@@ -28,9 +28,12 @@ import 'package:mytogetherapp/features/visa/presentation/screens/visa_page.dart'
 import 'places_list_page.dart';
 import 'package:mytogetherapp/features/jobs/presentation/screens/jobs_list_page.dart';
 import 'package:mytogetherapp/features/cart/presentation/widgets/active_order_bar.dart';
+import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
 import 'package:mytogetherapp/core/localization/locale_controller.dart';
-import 'package:mytogetherapp/features/coupons/presentation/widgets/coupon_rail_section.dart';
+import 'package:mytogetherapp/features/cart/data/coupon_service.dart';
+import 'package:mytogetherapp/features/coupons/presentation/widgets/coupon_details_sheet.dart';
+import 'package:mytogetherapp/features/coupons/presentation/widgets/home_coupon_banner_card.dart';
 import '../../../../core/presentation/widgets/notification_bell.dart';
 import '../widgets/trending_news_section.dart';
 import '../../../../core/presentation/widgets/search_box_trigger.dart';
@@ -49,16 +52,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // Notifiers keep high-frequency UI changes (scroll, carousels, title swap)
   // from rebuilding this entire ~1000 line page.
   final ValueNotifier<int> _currentBannerIndex = ValueNotifier<int>(0);
-
-  late PageController _promoController;
-  Timer? _promoTimer;
-  final ValueNotifier<int> _currentPromoIndex = ValueNotifier<int>(0);
   late ScrollController _scrollController;
   final ValueNotifier<double> _headerOpacity = ValueNotifier<double>(0.0);
 
   List<BannerImageDto> _topBanners = [];
-  List<BannerImageDto> _bottomBanners = [];
+  List<CouponModel> _bannerCoupons = [];
   bool _isLoadingBanners = true;
+
+  bool get _showCouponBanner => _bannerCoupons.isNotEmpty;
+  int get _activeBannerCount =>
+      _showCouponBanner ? _bannerCoupons.length : _topBanners.length;
   String? _bgImageUrl;
   String? _bgThemeName;
   int _refreshKey = 0;
@@ -78,7 +81,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scrollController = ScrollController()..addListener(_onScroll);
     _bannerController = PageController(initialPage: 10000);
-    _promoController = PageController(initialPage: 10000);
 
     // Dismiss any leftover keyboard from auth/onboarding
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -111,19 +113,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// Starts the carousel / title timers (no-op if already running).
   void _startTimers() {
     _bannerTimer ??= Timer.periodic(const Duration(seconds: 4), (Timer timer) {
-      if (_bannerController.hasClients) {
+      if (_bannerController.hasClients && _activeBannerCount > 1) {
         _bannerController.nextPage(
           duration: const Duration(milliseconds: 350),
           curve: Curves.easeIn,
-        );
-      }
-    });
-
-    _promoTimer ??= Timer.periodic(const Duration(seconds: 5), (Timer timer) {
-      if (_promoController.hasClients) {
-        _promoController.nextPage(
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeInOut,
         );
       }
     });
@@ -137,10 +130,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _stopTimers() {
     _bannerTimer?.cancel();
-    _promoTimer?.cancel();
     _titleTimer?.cancel();
     _bannerTimer = null;
-    _promoTimer = null;
     _titleTimer = null;
   }
 
@@ -151,13 +142,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (NavigationController.instance.currentIndex.value == 0) {
       _startTimers();
       if (_homeTabHidden) {
-        _homeTabHidden = false;
+        setState(() {
+          _homeTabHidden = false;
+        });
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) setState(() => _flashVisit++);
         });
       }
     } else {
-      _homeTabHidden = true;
+      if (!_homeTabHidden) {
+        setState(() => _homeTabHidden = true);
+      }
       _stopTimers();
     }
   }
@@ -244,27 +239,58 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _fetchBanners();
   }
 
+  Future<List<CouponModel>> _fetchActiveBannerCoupons() async {
+    if (!AuthService().isLoggedIn) return const [];
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final coupons = await CouponService.instance.fetchAllCoupons(size: 20);
+        final now = DateTime.now();
+        final active = coupons.where((c) {
+          if (!c.isUsable || c.isExpired) return false;
+          final until = c.validUntil?.toLocal();
+          if (until != null && !until.isAfter(now)) return false;
+          return true;
+        }).toList();
+
+        // Prioritize soon-expiring deals first (urgency), then VIP (early bird
+        // / referral), preserving backend order within each tier.
+        int tierOf(CouponModel c) {
+          final until = c.validUntil?.toLocal();
+          if (until != null && until.difference(now).inHours <= 72) return 0;
+          if (c.isEarlyBird || c.isReferral) return 1;
+          return 2;
+        }
+
+        final indexed = active.asMap().entries.toList()
+          ..sort((a, b) {
+            final diff = tierOf(a.value).compareTo(tierOf(b.value));
+            return diff != 0 ? diff : a.key.compareTo(b.key);
+          });
+        return indexed.map((e) => e.value).toList();
+      } catch (_) {
+        if (attempt == 1) return const [];
+      }
+    }
+    return const [];
+  }
+
   Future<void> _fetchBanners() async {
     try {
-      final topBanners = await RestaurantRepository.instance.getBanners(
-        position: 'Promotions',
-      );
-      final bottomBanners = await RestaurantRepository.instance.getBanners(
-        position: 'Ads',
-      );
-
-      final bgThemeData = await RestaurantRepository.instance.getBackgroundTheme();
-
-      // Connect with API to check if Friday Free Delivery option is ON
-      bool isFridayFreeDeliveryActive = false;
-      try {
-        final response = await ApiClient().dio.get(
-          '${ApiClient.apiPrefix}/free-delivery/status',
-        );
-        final body = response.data;
-        final data = body is Map && body['data'] is Map ? body['data'] : body;
-        isFridayFreeDeliveryActive = data?['isActive'] == true || data?['isEnabled'] == true;
-      } catch (_) {}
+      final (
+        topBanners,
+        bgThemeData,
+        isFridayFreeDeliveryActive,
+        activeCoupons,
+      ) = await (
+        RestaurantRepository.instance
+            .getBanners(position: 'Promotions')
+            .catchError((_) => <BannerImageDto>[]),
+        RestaurantRepository.instance
+            .getBackgroundTheme()
+            .catchError((_) => null),
+        _fetchFridayFreeDeliveryActive(),
+        _fetchActiveBannerCoupons(),
+      ).wait;
 
       final List<BannerImageDto> activeTopBanners = List.from(topBanners);
       if (isFridayFreeDeliveryActive) {
@@ -291,9 +317,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
 
       if (mounted) {
+        final activeCount = activeCoupons.isNotEmpty
+            ? activeCoupons.length
+            : activeTopBanners.length;
+        if (activeCount > 0) {
+          final currentPage = _bannerController.hasClients
+              ? (_bannerController.page?.round() ?? 10000)
+              : 10000;
+          _currentBannerIndex.value = currentPage % activeCount;
+        } else {
+          _currentBannerIndex.value = 0;
+        }
+
         setState(() {
           _topBanners = activeTopBanners;
-          _bottomBanners = bottomBanners;
+          _bannerCoupons = activeCoupons;
           if (bgThemeData != null) {
             _bgImageUrl = bgThemeData['url'];
             _bgThemeName = bgThemeData['name'];
@@ -315,28 +353,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<bool> _fetchFridayFreeDeliveryActive() async {
+    try {
+      final response = await ApiClient().dio.get(
+        '${ApiClient.apiPrefix}/free-delivery/status',
+      );
+      final body = response.data;
+      final data = body is Map && body['data'] is Map ? body['data'] : body;
+      return data?['isActive'] == true || data?['isEnabled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _removeSplashAfterImagesLoaded() async {
     try {
       final List<Future> precacheTasks = [];
 
-      if (_topBanners.isNotEmpty) {
+      if (_showCouponBanner) {
+        final firstShopId = _bannerCoupons.first.resolvedShopId;
+        if (firstShopId != null) {
+          precacheTasks.add(() async {
+            final media = await CouponService.instance.fetchShopMedia(firstShopId);
+            if (!mounted) return;
+            final bannerUrl = media?.bannerUrl;
+            if (bannerUrl != null && bannerUrl.isNotEmpty) {
+              await precacheImage(
+                CachedNetworkImageProvider(bannerUrl),
+                context,
+              );
+            }
+          }());
+        }
+      } else if (_topBanners.isNotEmpty) {
         final firstTop = _topBanners.first.image;
         if (!firstTop.startsWith('assets/')) {
           precacheTasks.add(
             precacheImage(
               CachedNetworkImageProvider(_getImageUrl(firstTop)),
-              context,
-            ),
-          );
-        }
-      }
-
-      if (_bottomBanners.isNotEmpty) {
-        final firstBottom = _bottomBanners.first.image;
-        if (!firstBottom.startsWith('assets/')) {
-          precacheTasks.add(
-            precacheImage(
-              CachedNetworkImageProvider(_getImageUrl(firstBottom)),
               context,
             ),
           );
@@ -381,6 +435,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _lastResumeRefreshAt = now;
       RestaurantRepository.instance.clearCache();
       setState(() => _refreshKey++);
+      _fetchBanners();
     }
   }
 
@@ -390,10 +445,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _stopTimers();
     NavigationController.instance.currentIndex.removeListener(_onTabVisibilityChanged);
     _bannerController.dispose();
-    _promoController.dispose();
     _scrollController.dispose();
     _currentBannerIndex.dispose();
-    _currentPromoIndex.dispose();
     _headerOpacity.dispose();
     _showThemeNameInAppBar.dispose();
     NavigationController.instance.tabScrollToTopRequest.removeListener(
@@ -516,6 +569,76 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildBannerDots(int count, int currentIndex) {
+    const int maxVisibleDots = 8;
+    if (count <= maxVisibleDots) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: List.generate(
+          count,
+          (index) => AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            width: currentIndex == index ? 20 : 8,
+            height: 8,
+            decoration: BoxDecoration(
+              gradient: currentIndex == index
+                  ? AppColors.primaryGradient
+                  : null,
+              color: currentIndex != index
+                  ? AppColors.primary.withValues(alpha: 0.2)
+                  : null,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const int windowSize = 5;
+    final int start = (currentIndex - windowSize ~/ 2).clamp(
+      0,
+      count - windowSize,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        ...List.generate(windowSize, (offset) {
+          final index = start + offset;
+          final isActive = index == currentIndex;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            width: isActive ? 18 : 7,
+            height: 7,
+            decoration: BoxDecoration(
+              gradient: isActive ? AppColors.primaryGradient : null,
+              color: isActive ? null : AppColors.primary.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(4),
+            ),
+          );
+        }),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            '${currentIndex + 1}/$count',
+            style: AppFonts.poppins(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+              height: 1.2,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -591,33 +714,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 20),
 
-                      // Banner Carousel
+                      // Banner Carousel (shows dark-luxury coupon hero cards when
+                      // active coupons exist; falls back to default top banner)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                        child: SizedBox(
-                          height: MediaQuery.of(context).size.width > 600 ? 220 : 120,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          height: _showCouponBanner
+                              ? (MediaQuery.of(context).size.width > 600
+                                    ? 214
+                                    : 176)
+                              : (MediaQuery.of(context).size.width > 600
+                                    ? 220
+                                    : 120),
                           width: double.infinity,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: PageView.builder(
-                              controller: _bannerController,
-                              onPageChanged: (index) {
-                                if (_topBanners.isEmpty) return;
-                                _currentBannerIndex.value =
-                                    index % _topBanners.length;
-                              },
-                              itemBuilder: (context, index) {
-                                if (_isLoadingBanners) {
-                                  return const ImageSkeletonLoader(
+                          child: PageView.builder(
+                            controller: _bannerController,
+                            physics: _activeBannerCount <= 1
+                                ? const NeverScrollableScrollPhysics()
+                                : const PageScrollPhysics(),
+                            onPageChanged: (index) {
+                              if (_activeBannerCount == 0) return;
+                              _currentBannerIndex.value =
+                                  index % _activeBannerCount;
+                            },
+                            itemBuilder: (context, index) {
+                              if (_isLoadingBanners) {
+                                return ClipRRect(
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: const ImageSkeletonLoader(
                                     showLogo: true,
-                                  );
-                                }
-                                if (_topBanners.isEmpty) {
-                                  return Image.asset(
+                                  ),
+                                );
+                              }
+                              if (_showCouponBanner) {
+                                final realIndex =
+                                    index % _bannerCoupons.length;
+                                final coupon = _bannerCoupons[realIndex];
+                                return HomeCouponBannerCard(
+                                  key: ValueKey(
+                                    'home_hero_coupon_${coupon.id}',
+                                  ),
+                                  coupon: coupon,
+                                  animate: !_homeTabHidden,
+                                  onTap: () =>
+                                      CouponDetailsSheet.show(context, coupon),
+                                );
+                              }
+                              if (_topBanners.isEmpty) {
+                                return ClipRRect(
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Image.asset(
                                     'assets/images/food_game_banner_bg.png',
                                     fit: BoxFit.cover,
                                     width: double.infinity,
-                                    errorBuilder: (_, __, ___) => Container(
+                                    errorBuilder: (_, _, _) => Container(
                                       color: Colors.grey.shade100,
                                       alignment: Alignment.center,
                                       child: const Icon(
@@ -625,71 +777,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         color: Colors.grey,
                                       ),
                                     ),
-                                  );
-                                }
-                                final realIndex = index % _topBanners.length;
-                                final banner = _topBanners[realIndex];
-                                final image = banner.image;
-                                if (image.startsWith('assets/')) {
-                                  return GestureDetector(
-                                    onTap: () => _showBannerModal(banner),
-                                    child: Image.asset(
-                                      image,
-                                      fit: BoxFit.cover,
-                                      width: double.infinity,
-                                    ),
-                                  );
-                                }
-                                return GestureDetector(
-                                  onTap: () => _showBannerModal(banner),
-                                  child: CachedNetworkImage(fadeInDuration: Duration.zero, fadeOutDuration: Duration.zero,
-                                    imageUrl: _getImageUrl(image),
-                                    memCacheWidth: 1000,
-                                    fit: BoxFit.cover,
-                                    placeholder: (context, url) =>
-                                        const ImageSkeletonLoader(showLogo: true),
-                                    errorWidget: (context, url, error) =>
-                                        Container(
-                                          color: AppColors.primary,
-                                          alignment: Alignment.center,
-                                          child: const Icon(
-                                            Icons.broken_image,
-                                            color: Colors.white,
-                                          ),
+                                  ),
+                                );
+                              }
+                              final realIndex = index % _topBanners.length;
+                              final banner = _topBanners[realIndex];
+                              final image = banner.image;
+                              return ClipRRect(
+                                borderRadius: BorderRadius.circular(16),
+                                child: image.startsWith('assets/')
+                                    ? GestureDetector(
+                                        onTap: () => _showBannerModal(banner),
+                                        child: Image.asset(
+                                          image,
+                                          fit: BoxFit.cover,
+                                          width: double.infinity,
+                                        ),
+                                      )
+                                    : GestureDetector(
+                                        onTap: () => _showBannerModal(banner),
+                                        child: CachedNetworkImage(
+                                          fadeInDuration: Duration.zero,
+                                          fadeOutDuration: Duration.zero,
+                                          imageUrl: _getImageUrl(image),
+                                          memCacheWidth: 1000,
+                                          fit: BoxFit.cover,
+                                          placeholder: (context, url) =>
+                                              const ImageSkeletonLoader(
+                                                showLogo: true,
+                                              ),
+                                          errorWidget: (context, url, error) =>
+                                              Container(
+                                                color: AppColors.primary,
+                                                alignment: Alignment.center,
+                                                child: const Icon(
+                                                  Icons.broken_image,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
                                         ),
                                       ),
-                                );
-                              },
-                            ),
+                              );
+                            },
                           ),
                         ),
                       ),
                       const SizedBox(height: 12),
                       // Dots Indicator
-                      if (!_isLoadingBanners && _topBanners.isNotEmpty)
+                      if (!_isLoadingBanners && _activeBannerCount > 0)
                         ValueListenableBuilder<int>(
                           valueListenable: _currentBannerIndex,
-                          builder: (context, currentIndex, _) => Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: List.generate(
-                              _topBanners.length,
-                              (index) => AnimatedContainer(
-                                duration: const Duration(milliseconds: 300),
-                                margin: const EdgeInsets.symmetric(horizontal: 4),
-                                width: currentIndex == index ? 20 : 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  gradient: currentIndex == index
-                                      ? AppColors.primaryGradient
-                                      : null,
-                                  color: currentIndex != index
-                                      ? AppColors.primary.withValues(alpha: 0.2)
-                                      : null,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
+                          builder: (context, currentIndex, _) =>
+                              _buildBannerDots(
+                                _activeBannerCount,
+                                currentIndex % _activeBannerCount,
                               ),
-                            ),
-                          ),
                         ),
 
                       const SizedBox(
@@ -815,127 +957,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ],
                               ),
                             ),
-                            // Second Promo Banner Section (Below Categories)
 
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16.0,
-                              ),
-                              child: Column(
-                                children: [
-                                  Container(
-                                    height: MediaQuery.of(context).size.width > 600 ? 280 : 150,
-                                    width: double.infinity,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(18),
-                                      child: PageView.builder(
-                                        controller: _promoController,
-                                        onPageChanged: (index) {
-                                          if (_bottomBanners.isEmpty) return;
-                                          _currentPromoIndex.value =
-                                              index % _bottomBanners.length;
-                                        },
-                                        itemBuilder: (context, index) {
-                                          if (_isLoadingBanners) {
-                                            return const ImageSkeletonLoader(
-                                              showLogo: true,
-                                            );
-                                          }
-                                          if (_bottomBanners.isEmpty) {
-                                            return Container(
-                                              color: Colors.grey.shade100,
-                                              alignment: Alignment.center,
-                                              child: const Icon(
-                                                Icons.image_not_supported,
-                                                color: Colors.grey,
-                                              ),
-                                            );
-                                          }
-                                          final realIndex =
-                                              index % _bottomBanners.length;
-                                          final banner = _bottomBanners[realIndex];
-                                          return GestureDetector(
-                                            onTap: () => _showBannerModal(banner),
-                                            child: CachedNetworkImage(fadeInDuration: Duration.zero, fadeOutDuration: Duration.zero,
-                                              imageUrl: _getImageUrl(banner.image),
-                                              memCacheWidth: 1000,
-                                              fit: BoxFit.cover,
-                                              width: double.infinity,
-                                              placeholder: (context, url) =>
-                                                  const ImageSkeletonLoader(
-                                                    showLogo: true,
-                                                  ),
-                                              errorWidget:
-                                                  (context, url, error) =>
-                                                      Container(
-                                                        color: AppColors.primary,
-                                                        alignment:
-                                                            Alignment.center,
-                                                        child: const Icon(
-                                                          Icons.broken_image,
-                                                          color: Colors.white,
-                                                        ),
-                                                      ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  // Dots Indicator for Second Banner
-                                  if (!_isLoadingBanners &&
-                                      _bottomBanners.isNotEmpty)
-                                    ValueListenableBuilder<int>(
-                                      valueListenable: _currentPromoIndex,
-                                      builder: (context, currentIndex, _) => Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: List.generate(
-                                          _bottomBanners.length,
-                                          (index) => AnimatedContainer(
-                                            duration: const Duration(
-                                              milliseconds: 300,
-                                            ),
-                                            margin: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                            ),
-                                            width: currentIndex == index
-                                                ? 24
-                                                : 8,
-                                            height: 8,
-                                            decoration: BoxDecoration(
-                                              gradient: currentIndex == index
-                                                  ? AppColors.primaryGradient
-                                                  : null,
-                                              color: currentIndex != index
-                                                  ? const Color(0xFFD1D1D1)
-                                                  : null,
-                                              borderRadius: BorderRadius.circular(
-                                                4,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-
-                            CouponRailSection(
-                              key: ValueKey('eb_coupons_$_refreshKey'),
-                              title: context.tr('coupon.discounts_title'),
-                              target: 'EARLY_BIRD',
-                            ),
-                            CouponRailSection(
-                              key: ValueKey('coupons_$_refreshKey'),
-                              title: context.tr('coupon.coupons_title'),
-                              target: 'ALL',
-                            ),
                             FlashEventsSection(
                               key: ValueKey('flash_${_refreshKey}_$_flashVisit'),
                               radiusKm: 20,

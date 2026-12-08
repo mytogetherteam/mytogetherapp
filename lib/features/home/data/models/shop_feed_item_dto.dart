@@ -4,6 +4,7 @@ import '../../../../core/utils/image_utils.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../shop_order_state_parser.dart';
 import '../shop_order_state_cache.dart';
+import '../flash_items_cache.dart';
 import 'shop_dto.dart' show OperatingHourDto;
 import 'trending_item_dto.dart';
 
@@ -43,6 +44,8 @@ class ShopFeedItemDto {
   final bool deliveryEnabled;
   final bool shopIsOpen;
   final List<OperatingHourDto> operatingHours;
+  final bool isFlash;
+  final DateTime? flashEndsAt;
 
   String get restaurantStatus => shopIsOpen ? 'Open' : 'Closed';
 
@@ -98,6 +101,8 @@ class ShopFeedItemDto {
     this.deliveryEnabled = true,
     this.shopIsOpen = true,
     this.operatingHours = const [],
+    this.isFlash = false,
+    this.flashEndsAt,
   })  : _name = name,
         _shopName = shopName,
         _estimatedTime = estimatedTime;
@@ -131,8 +136,35 @@ class ShopFeedItemDto {
           )
         : _parseDistanceKm(json, shopMap);
 
+    final id = int.tryParse(json['id'].toString()) ?? 0;
+    final flashEventMap = json['flashEvent'] is Map
+        ? Map<String, dynamic>.from(json['flashEvent'] as Map)
+        : null;
+    final rawFlashEnds = json['flashEndsAt'] ??
+        json['flash_ends_at'] ??
+        json['flashEndTime'] ??
+        flashEventMap?['endTime'] ??
+        flashEventMap?['endsAt'];
+    final flashEndsAt = rawFlashEnds != null
+        ? DateTime.tryParse(rawFlashEnds.toString())?.toLocal()
+        : null;
+    final isFlash = json['isFlash'] == true ||
+        json['is_flash'] == true ||
+        json['isFlashSale'] == true ||
+        (flashEventMap != null &&
+            (flashEventMap['phase'] == null ||
+                flashEventMap['phase']?.toString() == 'LIVE'));
+    if (isFlash && id > 0) {
+      FlashItemsCache.instance.recordFromItem(
+        menuItemId: id,
+        shopId: shopId,
+        isFlash: true,
+        endsAt: flashEndsAt,
+      );
+    }
+
     return ShopFeedItemDto(
-      id: int.tryParse(json['id'].toString()) ?? 0,
+      id: id,
       name: (json['nameEn'] as String? ?? json['name'] as String?) ?? '',
       nameEn: json['nameEn'] as String? ?? json['name'] as String?,
       nameMm: json['nameMm'] as String?,
@@ -165,6 +197,8 @@ class ShopFeedItemDto {
       deliveryEnabled: orderState.deliveryEnabled,
       shopIsOpen: orderState.isOpen,
       operatingHours: orderState.operatingHours,
+      isFlash: isFlash,
+      flashEndsAt: flashEndsAt,
     );
   }
 

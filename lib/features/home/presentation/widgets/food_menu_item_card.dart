@@ -9,6 +9,7 @@ import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/presentation/widgets/gradient_text.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
 import 'image_skeleton_loader.dart';
+import 'flash_highlight_widgets.dart';
 import 'menu_item_discount_badge.dart';
 import '../screens/menu_detail_page.dart';
 import '../screens/restaurant_detail_page.dart';
@@ -50,6 +51,8 @@ class FoodMenuItemCard extends StatefulWidget {
   /// parent-driven behaviour (used by the wishlist screen).
   final bool selfManageFavorite;
   final bool isHighlighted;
+  final bool isFlash;
+  final DateTime? flashEndsAt;
   final bool forceRestaurantNavigation;
   final String? targetMenuItemId;
   // Real-time status fields
@@ -91,6 +94,8 @@ class FoodMenuItemCard extends StatefulWidget {
     this.showFavoriteToast = true,
     this.selfManageFavorite = true,
     this.isHighlighted = false,
+    this.isFlash = false,
+    this.flashEndsAt,
     this.forceRestaurantNavigation = false,
     this.targetMenuItemId,
     this.isAvailable = true,
@@ -262,6 +267,8 @@ class _FoodMenuItemCardState extends State<FoodMenuItemCard> with TickerProvider
                                   widget.reorderAdditionalVariantIds,
                               initialOptionIds: widget.reorderOptionIds,
                               initialInstructions: widget.reorderInstructions,
+                              isFlash: widget.isFlash,
+                              flashEndsAt: widget.flashEndsAt,
                             ),
                           ),
                         );
@@ -313,9 +320,28 @@ class _FoodMenuItemCardState extends State<FoodMenuItemCard> with TickerProvider
                               child: Container(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(16),
+                                  border: widget.isFlash
+                                      ? Border.all(
+                                          color: AppColors.primary
+                                              .withValues(alpha: 0.65),
+                                          width: 1.5,
+                                        )
+                                      : null,
+                                  boxShadow: widget.isFlash
+                                      ? [
+                                          BoxShadow(
+                                            color: AppColors.primary
+                                                .withValues(alpha: 0.16),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 3),
+                                          ),
+                                        ]
+                                      : null,
                                 ),
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(
+                                    widget.isFlash ? 14.5 : 16,
+                                  ),
                                   clipBehavior: Clip.antiAlias,
                                   child: (widget.imagePath.isEmpty || widget.imagePath.trim().isEmpty)
                                       ? MenuImagePlaceholder(title: widget.title)
@@ -349,7 +375,21 @@ class _FoodMenuItemCardState extends State<FoodMenuItemCard> with TickerProvider
                               reason: availability.reason,
                             ),
                           ),
-                        if (discountBadge != null)
+                        if (widget.isFlash)
+                          Positioned(
+                            left: 1.5,
+                            top: 1.5,
+                            child: ClipRRect(
+                              borderRadius: const BorderRadius.only(
+                                topLeft: Radius.circular(14.5),
+                              ),
+                              child: FlashCornerRibbon(
+                                label: discountBadge ??
+                                    context.tr('home.flash_special_badge'),
+                              ),
+                            ),
+                          )
+                        else if (discountBadge != null)
                           Positioned(
                             left: 8,
                             top: 8,
@@ -387,35 +427,71 @@ class _FoodMenuItemCardState extends State<FoodMenuItemCard> with TickerProvider
                                 widget.displayPrice != '฿ 0' &&
                                 widget.displayPrice != '฿0' &&
                                 widget.displayPrice != '0')) ...[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              GradientText(
-                                widget.displayPrice ??
-                                    effectivePrice
-                                        .toStringAsFixed(0)
-                                        .toFormattedPrice(currency: widget.currency),
-                                style: AppFonts.poppins(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              if (hasDiscount) ...[
-                                const SizedBox(width: 6),
-                                Text(
-                                  widget.originalPrice!
-                                      .toStringAsFixed(0)
-                                      .toFormattedPrice(currency: widget.currency),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                GradientText(
+                                  widget.displayPrice ??
+                                      effectivePrice
+                                          .toStringAsFixed(0)
+                                          .toFormattedPrice(currency: widget.currency),
                                   style: AppFonts.poppins(
-                                    color: Colors.grey[500],
-                                    fontWeight: FontWeight.w400,
-                                    fontSize: 11,
-                                    decoration: TextDecoration.lineThrough,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
                                   ),
                                 ),
+                                if (hasDiscount) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    widget.originalPrice!
+                                        .toStringAsFixed(0)
+                                        .toFormattedPrice(currency: widget.currency),
+                                    style: AppFonts.poppins(
+                                      color: Colors.grey[500],
+                                      fontWeight: FontWeight.w400,
+                                      fontSize: 11,
+                                      decoration: TextDecoration.lineThrough,
+                                    ),
+                                  ),
+                                ] else if (widget.isFlash) ...[
+                                  const SizedBox(width: 5),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4.5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          AppColors.primary.withValues(alpha: 0.12),
+                                          AppColors.secondary.withValues(alpha: 0.14),
+                                        ],
+                                      ),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color: AppColors.secondary
+                                            .withValues(alpha: 0.35),
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    child: GradientText(
+                                      context.tr('home.flash_price_tag'),
+                                      gradient: AppColors.primaryGradient,
+                                      style: AppFonts.poppins(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                           const SizedBox(height: 2),
                         ],

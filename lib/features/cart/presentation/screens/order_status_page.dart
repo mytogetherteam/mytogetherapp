@@ -26,6 +26,7 @@ import '../../../../core/utils/navigation_controller.dart';
 import '../../../../core/presentation/widgets/custom_loading_indicator.dart';
 import '../../../../core/presentation/widgets/animated_dots_text.dart';
 import '../../data/active_order_state.dart';
+import '../../data/lalamove_webview_cache.dart';
 import '../../../coupons/presentation/widgets/order_coupon_discount_section.dart';
 import '../widgets/flexible_delivery_note.dart';
 import 'order_complete_page.dart';
@@ -162,6 +163,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
   WebViewController? _webController;
   bool _webViewError = false;
+  bool _isWebViewLoading = false;
   String? _lastInitedUrl;
   bool _isFullScreenTracking = false;
 
@@ -351,14 +353,10 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     // Initial animation position based on starting status
     _animateToStatus(_currentStatus);
 
-    // Initialize WebView whenever a real Lalamove Share Link (or external tracking URL) is present
-    // so customer sees Lalamove's hosted real-time map with zero REST API polling.
-    final state = ActiveOrderState.instance;
-    if (_currentStatus >= 2 &&
-        !_useNativeLiveMap &&
-        state.deliveryTrackingUrl != null &&
-        state.deliveryTrackingUrl!.isNotEmpty) {
-      _initWebView(state.deliveryTrackingUrl!);
+    // Initialize Lalamove / delivery tracking WebView whenever a valid tracking URL is present
+    // so the customer sees the live hosted iframe map with zero custom GoogleMap rendering.
+    if (_currentStatus >= 2 && _hasValidTrackingUrl) {
+      _ensureWebViewInitialized(_resolvedTrackingUrl);
     }
 
     // Connect to WebSockets with force: true to ensure topic subscriptions are refreshed with the current orderId
@@ -420,12 +418,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
           // Trigger WebView init once when Lalamove Share Link (or external tracking URL) arrives.
           // Share Link is portable and self-updating — fetch once per order/link.
-          if (_currentStatus >= 2 &&
-              !_useNativeLiveMap &&
-              state.deliveryTrackingUrl != null &&
-              state.deliveryTrackingUrl!.isNotEmpty &&
-              state.deliveryTrackingUrl != _lastInitedUrl) {
-            _initWebView(state.deliveryTrackingUrl!);
+          if (_currentStatus >= 2 && _hasValidTrackingUrl) {
+            _ensureWebViewInitialized(_resolvedTrackingUrl);
           }
         });
         _checkRiderNearAlert();
@@ -520,45 +514,112 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     }
   }
 
+  String get _cacheOrderKey =>
+      (widget.orderId ?? ActiveOrderState.instance.orderId ?? _lastInitedUrl ?? 'active_order')
+          .replaceAll('#', '')
+          .trim();
+
+  void _ensureWebViewInitialized(String? url) {
+    final trimmed = url?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    if (_webController != null && _lastInitedUrl == trimmed && !_webViewError) {
+      return;
+    }
+    _initWebView(trimmed);
+  }
+
   void _initWebView(String url) {
     _lastInitedUrl = url;
     _webViewError = false;
+    _isWebViewLoading = true;
 
     // Safety check for scheme
     final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme) {
-      if (mounted) setState(() => _webViewError = true);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      _isWebViewLoading = false;
+      _webViewError = true;
       return;
     }
 
-    final isLalamoveShare = url.toLowerCase().contains('lalamove');
+    if (LalamoveWebViewCache.isLalamoveShareUrl(url)) {
+      final lease = LalamoveWebViewCache.instance.acquire(
+        orderId: _cacheOrderKey,
+        trackingUrl: url,
+        onPageStarted: () {
+          if (mounted) {
+            setState(() {
+              _webViewError = false;
+              _isWebViewLoading = true;
+            });
+          }
+        },
+        onProgress: (progress) {
+          if (progress >= 80 && _isWebViewLoading && mounted) {
+            setState(() => _isWebViewLoading = false);
+          }
+        },
+        onPageFinished: () {
+          if (mounted && _isWebViewLoading) {
+            setState(() => _isWebViewLoading = false);
+          }
+        },
+        onMainFrameError: () {
+          if (mounted) {
+            setState(() {
+              _isWebViewLoading = false;
+              _webViewError = true;
+            });
+          }
+        },
+      );
+      _webController = lease.controller;
+      _isWebViewLoading = !lease.isReady;
+      return;
+    }
+
     _webController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFFE5E3DF))
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageStarted: (_) {
+            if (mounted) {
+              setState(() {
+                _webViewError = false;
+                _isWebViewLoading = true;
+              });
+            }
+          },
+          onProgress: (progress) {
+            if (progress >= 80 && _isWebViewLoading && mounted) {
+              setState(() => _isWebViewLoading = false);
+            }
+          },
           onPageFinished: (_) {
-            if (isLalamoveShare && _webController != null) {
-              // Cleanly minimize floating branding/download banners so the live map stays focused
-              _webController!.runJavaScript('''
-                (function() {
-                  try {
-                    var style = document.createElement('style');
-                    style.innerHTML = [
-                      '[class*="download-banner"], [class*="DownloadBanner"], [class*="app-banner"], [class*="AppBanner"] { display: none !important; }',
-                      'header, [class*="Header"], [class*="floating-btn"], [class*="FloatingButton"] { display: none !important; }'
-                    ].join(' ');
-                    document.head.appendChild(style);
-                  } catch (e) {}
-                })();
-              ''').catchError((_) {});
+            if (mounted && _isWebViewLoading) {
+              setState(() => _isWebViewLoading = false);
             }
           },
           onWebResourceError: (error) {
+            if (error.isForMainFrame != true) return;
             if (mounted) {
-              setState(() => _webViewError = true);
+              setState(() {
+                _isWebViewLoading = false;
+                _webViewError = true;
+              });
             }
           },
-          onNavigationRequest: (request) => NavigationDecision.navigate,
+          onNavigationRequest: (request) {
+            final targetUri = Uri.tryParse(request.url);
+            if (targetUri == null) return NavigationDecision.prevent;
+            if (targetUri.scheme == 'http' || targetUri.scheme == 'https') {
+              return NavigationDecision.navigate;
+            }
+            if (targetUri.scheme == 'tel') {
+              launchUrl(targetUri).catchError((_) => false);
+            }
+            return NavigationDecision.prevent;
+          },
         ),
       )
       ..loadRequest(uri);
@@ -588,12 +649,8 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     final status = state.orderStatus;
     setState(() {
       _currentStatus = status.clamp(1, 4);
-      if (_currentStatus >= 2 &&
-          !_useNativeLiveMap &&
-          state.deliveryTrackingUrl != null &&
-          state.deliveryTrackingUrl!.isNotEmpty &&
-          state.deliveryTrackingUrl != _lastInitedUrl) {
-        _initWebView(state.deliveryTrackingUrl!);
+      if (_currentStatus >= 2 && _hasValidTrackingUrl) {
+        _ensureWebViewInitialized(_resolvedTrackingUrl);
       }
     });
     _checkRiderNearAlert();
@@ -639,6 +696,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
 
   @override
   void dispose() {
+    if (_currentStatus == 4 || _currentStatus == -1) {
+      LalamoveWebViewCache.instance.evict(_cacheOrderKey);
+    } else {
+      LalamoveWebViewCache.instance.detach(_cacheOrderKey);
+    }
     OrderStatusPage.isCurrentlyVisible = false;
     _riderAnimTimer?.cancel();
     _sandboxRouteGlideTimer?.cancel();
@@ -1273,58 +1335,6 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       });
       _updateMarkers();
     }
-  }
-
-  Future<BitmapDescriptor> _drawMarkerBitmap({
-    required IconData icon,
-    required Color bgColor,
-    required Color iconColor,
-    double size = 75,
-    bool isBike = false,
-  }) async {
-    final pictureRecorder = ui.PictureRecorder();
-    final canvas = Canvas(pictureRecorder);
-    final double r = size / 2;
-
-    canvas.drawCircle(
-      Offset(r, r + 4),
-      r * 0.85,
-      Paint()..color = Colors.black.withValues(alpha: 0.18),
-    );
-    canvas.drawCircle(Offset(r, r), r, Paint()..color = Colors.white);
-
-    // Signature MyTogether primary gradient fill for all map markers
-    final paint = Paint()
-      ..shader = AppColors.primaryGradient.createShader(
-        Rect.fromLTWH(0, 0, size, size),
-      );
-    canvas.drawCircle(Offset(r, r), r - 4, paint);
-
-    final tp = TextPainter(textDirection: TextDirection.ltr)
-      ..text = TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(
-          fontSize: size * 0.44,
-          fontFamily: icon.fontFamily,
-          package: icon.fontPackage,
-          color: iconColor,
-        ),
-      );
-    tp.layout();
-    tp.paint(canvas, Offset((size - tp.width) / 2, (size - tp.height) / 2 - 2));
-
-    final img = await pictureRecorder.endRecording().toImage(
-      size.toInt(),
-      size.toInt(),
-    );
-    final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null) return BitmapDescriptor.defaultMarker;
-    return BitmapDescriptor.bytes(
-      data.buffer.asUint8List(),
-      imagePixelRatio: 2.0,
-      width: size / 2.0,
-      height: size / 2.0,
-    );
   }
 
   LatLng? _resolveShopLatLng() {
@@ -2264,21 +2274,23 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         url.contains('lalamove');
   }
 
-  bool get _hasValidLalamoveShareLink {
+  String? get _resolvedTrackingUrl {
     final state = ActiveOrderState.instance;
     final order = state.getOrder(widget.orderId ?? state.orderId);
     final raw = (order?.deliveryTrackingUrl ?? state.deliveryTrackingUrl ?? '').trim();
-    final lower = raw.toLowerCase();
-    return raw.isNotEmpty &&
-        (lower.startsWith('https://') || lower.startsWith('http://')) &&
-        lower.contains('lalamove');
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    return raw;
   }
 
-  /// Prefer Lalamove's real-time hosted Share Link WebView whenever available
-  /// (zero GetOrderDetails/GetDriverDetails polling; portable self-updating map).
-  /// Falls back to native GoogleMap before a shareLink is issued or if WebView errors.
-  bool get _useNativeLiveMap =>
-      !_hasValidLalamoveShareLink && (_isVerifiedShop || _isLalamoveOrder);
+  bool get _hasValidTrackingUrl => _resolvedTrackingUrl != null;
+
+  /// Always use the hosted Lalamove / delivery tracking WebView (iframe) instead of
+  /// the custom native GoogleMap in ON_THE_WAY state.
+  bool get _useNativeLiveMap => false;
 
   bool get _isPaymentVerified {
     final upper = _backendStatus?.toUpperCase();
@@ -2379,22 +2391,19 @@ class _OrderStatusPageState extends State<OrderStatusPage>
         : (adjustedTotalAmount ??
               state.resolvedGrandTotal(fallbackDeliveryFee: delivery));
 
-    // Grab / Foodpanda Signature Live Tracking Layout when Order is ON THE WAY (Stage 3):
-    // 1. Live Map Screen (_buildGrabStyleLiveTrackingScreen):
-    //    - If order has a tracking URL (hasTrackingUrl)
-    //    - OR if Verified Shop with courier delivery (!isOwnDriver)
-    // 2. Full-Screen Status Screen without Map (_buildFullScreenDeliveryStatusScreen):
-    //    - If Verified Shop with their own driver and no tracking URL (isOwnDriver && !hasTrackingUrl)
+    // Live Tracking Layout when Order is ON THE WAY (Stage 3):
+    // 1. Live WebView (iframe) Map Screen (_buildGrabStyleLiveTrackingScreen):
+    //    - Whenever a valid Lalamove Share Link / tracking URL is available.
+    // 2. Full-Screen Delivery Status Screen without Map (_buildFullScreenDeliveryStatusScreen):
+    //    - For Verified / Lalamove orders before a tracking link is issued, or Own Driver deliveries.
     // 3. Fallback to Standard Stepper Layout:
-    //    - Only for Unverified Shop orders without any tracking link (previous version UI)
+    //    - Only for Unverified Shop orders without any tracking link.
     if (_currentStatus >= 3 && !state.isPickupFulfillment && _currentStatus != -1) {
-      final bool hasTrackingUrl = state.deliveryTrackingUrl != null &&
-          state.deliveryTrackingUrl!.trim().isNotEmpty;
-      final bool isOwnDriver = state.isOwnFleetDelivery;
-
-      if (hasTrackingUrl || (_useNativeLiveMap && !isOwnDriver)) {
+      final trackingUrl = _resolvedTrackingUrl;
+      if (trackingUrl != null) {
+        _ensureWebViewInitialized(trackingUrl);
         return _buildGrabStyleLiveTrackingScreen(context, state, storeName, total, delivery);
-      } else if (_isVerifiedShop && isOwnDriver) {
+      } else if (_isVerifiedShop || _isLalamoveOrder) {
         return _buildFullScreenDeliveryStatusScreen(context, state, storeName, total, delivery);
       }
     }
@@ -2608,13 +2617,12 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 }
 
                 final state = ActiveOrderState.instance;
-                final bool hasTrackingUrl =
-                    state.deliveryTrackingUrl != null &&
-                    state.deliveryTrackingUrl!.isNotEmpty;
+                final trackingUrl = _resolvedTrackingUrl;
 
-                if (!hasTrackingUrl && !_useNativeLiveMap) {
+                if (trackingUrl == null) {
                   return const SizedBox.shrink(key: ValueKey('empty_map'));
                 }
+                _ensureWebViewInitialized(trackingUrl);
 
                 return Column(
                   key: const ValueKey('map_section'),
@@ -2638,39 +2646,23 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       child: Stack(
                         children: [
-                          if (_useNativeLiveMap)
-                            RepaintBoundary(
-                              child: GoogleMap(
-                                initialCameraPosition: CameraPosition(
-                                  target: state.restaurantLatLng ??
-                                      _resolveShopLatLng() ??
-                                      state.userLocation ??
-                                      _resolveUserLatLng() ??
-                                      const LatLng(13.7563, 100.5018),
-                                  zoom: 14.5,
-                                ),
-                                markers: _markers,
-                                polylines: _polylines,
-                                onMapCreated: (controller) {
-                                  _mapController = controller;
-                                  Future.delayed(const Duration(milliseconds: 300), () {
-                                    if (mounted) {
-                                      _fetchRouteIfNeeded();
-                                      _fitBounds();
-                                    }
-                                  });
-                                },
-                                myLocationEnabled: false,
-                                zoomControlsEnabled: false,
-                                mapToolbarEnabled: false,
-                                compassEnabled: false,
-                              ),
-                            )
-                          else if (_webController != null && !_webViewError)
+                          if (_webController != null && !_webViewError) ...[
                             Positioned.fill(
-                              child: WebViewWidget(controller: _webController!),
-                            )
-                          else
+                              child: WebViewWidget(
+                                key: ValueKey('order_status_inline_wv_${_cacheOrderKey}_$_lastInitedUrl'),
+                                controller: _webController!,
+                              ),
+                            ),
+                            if (_isWebViewLoading)
+                              const Positioned.fill(
+                                child: ColoredBox(
+                                  color: Color(0xFFF8FAFC),
+                                  child: Center(
+                                    child: CustomLoadingIndicator(size: 28),
+                                  ),
+                                ),
+                              ),
+                          ] else
                             Positioned.fill(
                               child: Container(
                                 color: Colors.grey[50],
@@ -2696,57 +2688,35 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                 ),
                               ),
                             ),
-                          if (_useNativeLiveMap)
-                            Positioned(
-                              right: 12,
-                              bottom: 12,
-                              child: FloatingActionButton.small(
-                                heroTag: 'map_recenter_btn',
-                                backgroundColor: Colors.white,
-                                elevation: 3,
-                                onPressed: _fitBounds,
-                                child: const Icon(
-                                  Icons.my_location_rounded,
-                                  color: Colors.black87,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
                         ],
                       ),
                     ),
-                    if (hasTrackingUrl) ...[
-                      const SizedBox(height: 12),
-                      PrimaryGradientButton(
-                        height: 48,
-                        onPressed: () {
-                          if (state.deliveryTrackingUrl != null) {
-                            _openTrackingUrl(state.deliveryTrackingUrl!);
-                          }
-                        },
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              PhosphorIcons.arrowSquareOut,
-                              size: 18,
+                    const SizedBox(height: 12),
+                    PrimaryGradientButton(
+                      height: 48,
+                      onPressed: () => _openTrackingUrl(trackingUrl),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            PhosphorIcons.arrowSquareOut,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            context.trArgs(
+                              'order_status.track_with_provider',
+                              {'provider': state.displayDeliveryProvider},
+                            ),
+                            style: AppFonts.poppins(
+                              fontWeight: FontWeight.w600,
                               color: Colors.white,
                             ),
-                            const SizedBox(width: 8),
-                            Text(
-                              context.trArgs(
-                                'order_status.track_with_provider',
-                                {'provider': state.displayDeliveryProvider},
-                              ),
-                              style: AppFonts.poppins(
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                     const SizedBox(height: 20),
                   ],
                 );
@@ -3563,7 +3533,9 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                                         const SizedBox(height: 3),
                                         Text(
                                           _isVerifiedShop
-                                              ? 'PromptPay • TrueMoney • Slip'
+                                              ? (ActiveOrderState.instance.isOmisePayment
+                                                  ? 'PromptPay • TrueMoney • Slip'
+                                                  : 'PromptPay / Bank QR • Instant Auto-Verify')
                                               : context.tr('order_status.pay_bank_transfer'),
                                           style: AppFonts.poppins(
                                             color: Colors.white.withValues(alpha: 0.92),
@@ -3850,7 +3822,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     if (_currentStatus < 3 || _currentStatus >= 4) return false;
     final state = ActiveOrderState.instance;
     // Never show rider nearby alert for unverified shops or own driver deliveries
-    if (!_useNativeLiveMap || state.isOwnFleetDelivery || !_isLalamoveOrder) {
+    if (state.isOwnFleetDelivery || !_isLalamoveOrder) {
       return false;
     }
     if (state.isRiderNear) return true;
@@ -4691,18 +4663,6 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     await ChatUnreadController.instance.refreshOrder(orderId);
   }
 
-  Widget _buildNoImageAvatar() {
-    return Container(
-      width: 42,
-      height: 42,
-      decoration: BoxDecoration(
-        color: Colors.grey[100],
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(Icons.person, color: Colors.grey),
-    );
-  }
-
   Widget _buildSummaryRow(
     String label,
     String value, {
@@ -4838,9 +4798,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     double total,
     double delivery,
   ) {
-    final bool hasTrackingUrl =
-        state.deliveryTrackingUrl != null &&
-        state.deliveryTrackingUrl!.isNotEmpty;
+    final String? trackingUrl = _resolvedTrackingUrl;
 
     return PopScope(
       canPop: false,
@@ -4853,14 +4811,30 @@ class _OrderStatusPageState extends State<OrderStatusPage>
           _goHome();
         }
       },
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        body: Stack(
-          children: [
-            // 1. Full Hero Google Map / WebView in the background
-            Positioned.fill(
-              child: _buildHeroGoogleMap(hasTrackingUrl),
-            ),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+        ),
+        child: Scaffold(
+          extendBody: true,
+          extendBodyBehindAppBar: true,
+          backgroundColor: const Color(0xFFE5E3DF),
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1. Full Hero Lalamove / Delivery Tracking WebView (iframe) in the background
+              Positioned.fill(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  removeBottom: true,
+                  removeLeft: true,
+                  removeRight: true,
+                  child: _buildHeroTrackingWebView(trackingUrl),
+                ),
+              ),
 
             // 2. Floating Top Bar
             if (_isFullScreenTracking) ...[
@@ -5118,15 +5092,13 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                   shape: const CircleBorder(),
                   child: InkWell(
                     onTap: () {
-                      if (!_useNativeLiveMap && hasTrackingUrl) {
+                      if (trackingUrl != null) {
                         HapticFeedback.lightImpact();
                         if (_webController != null && !_webViewError) {
                           setState(() => _isFullScreenTracking = true);
-                        } else if (state.deliveryTrackingUrl != null) {
-                          _openTrackingUrl(state.deliveryTrackingUrl!);
+                        } else {
+                          _openTrackingUrl(trackingUrl);
                         }
-                      } else {
-                        _fitBounds();
                       }
                     },
                     customBorder: const CircleBorder(),
@@ -5150,11 +5122,11 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                       ),
                       child: Center(
                         child: Icon(
-                          (!_useNativeLiveMap && hasTrackingUrl)
+                          (_webController != null && !_webViewError)
                               ? Icons.fullscreen_rounded
-                              : Icons.my_location_rounded,
+                              : PhosphorIcons.arrowSquareOut,
                           color: const Color(0xFF0F172A),
-                          size: (!_useNativeLiveMap && hasTrackingUrl) ? 24 : 20,
+                          size: 22,
                         ),
                       ),
                     ),
@@ -5162,6 +5134,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
                 ),
               ),
           ],
+        ),
         ),
       ),
     );
@@ -5293,8 +5266,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     String storeName,
     double total,
   ) {
-    final bool hasTrackingUrl = state.deliveryTrackingUrl != null &&
-        state.deliveryTrackingUrl!.trim().isNotEmpty;
+    final bool hasTrackingUrl = _hasValidTrackingUrl;
     return [
       // Status Badge Row
       Row(
@@ -5462,7 +5434,7 @@ class _OrderStatusPageState extends State<OrderStatusPage>
       ],
 
       // Professional Rider Card (Shown for Verified / Lalamove delivery orders)
-      if (_useNativeLiveMap && !state.isPickupFulfillment) ...[
+      if ((_isVerifiedShop || _isLalamoveOrder) && !state.isPickupFulfillment) ...[
         const SizedBox(height: 16),
         Container(
         padding: const EdgeInsets.all(14),
@@ -6232,63 +6204,116 @@ class _OrderStatusPageState extends State<OrderStatusPage>
     ];
   }
 
-  Widget _buildHeroGoogleMap(bool hasTrackingUrl) {
+  Widget _buildHeroTrackingWebView(String? trackingUrl) {
     final state = ActiveOrderState.instance;
-    final shopPos = state.restaurantLatLng ?? _resolveShopLatLng();
-    final userPos = state.userLocation ?? _resolveUserLatLng();
+    final bottomInset = _isFullScreenTracking ? 0.0 : 220.0;
 
-    // Render Lalamove's hosted live Share Link WebView (recommended by Lalamove to eliminate
-    // REST polling) or an unverified shop's external tracking URL whenever available.
-    // Fallback to native GoogleMap only before a Share Link exists or for non-Lalamove deliveries.
-    if (!_useNativeLiveMap && hasTrackingUrl && _webController != null && !_webViewError) {
-      return WebViewWidget(controller: _webController!);
+    if (trackingUrl != null && _webController != null && !_webViewError) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          WebViewWidget(
+            key: ValueKey('order_status_hero_wv_${_cacheOrderKey}_$_lastInitedUrl'),
+            controller: _webController!,
+          ),
+          if (_isWebViewLoading)
+            Positioned.fill(
+              child: ColoredBox(
+                color: const Color(0xFFF8FAFC),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: const Center(
+                    child: CustomLoadingIndicator(size: 32),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
     }
 
-    if (_useNativeLiveMap || (_webController == null || _webViewError)) {
-      return RepaintBoundary(
-        child: GoogleMap(
-          initialCameraPosition: CameraPosition(
-            target: shopPos ?? userPos ?? const LatLng(13.7563, 100.5018),
-            zoom: 15.0,
-          ),
-          markers: _markers,
-          polylines: _polylines,
-          padding: const EdgeInsets.only(bottom: 240),
-          onMapCreated: (controller) {
-            _mapController = controller;
-            Future.delayed(const Duration(milliseconds: 300), () {
-              if (mounted) {
-                _fetchRouteIfNeeded();
-                _fitBounds();
-              }
-            });
-          },
-          myLocationEnabled: false,
-          zoomControlsEnabled: false,
-          mapToolbarEnabled: false,
-          compassEnabled: false,
-        ),
-      );
-    } else if (_webController != null && !_webViewError) {
-      return WebViewWidget(controller: _webController!);
-    } else {
-      return Container(
-        color: const Color(0xFFF1F5F9),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(PhosphorIcons.mapPinLine, size: 40, color: Colors.grey[400]),
-              const SizedBox(height: 12),
-              Text(
-                context.tr('order_status.tracking_unavailable'),
-                style: AppFonts.poppins(color: Colors.grey[600], fontSize: 13),
+    return Container(
+      color: const Color(0xFFF1F5F9),
+      padding: EdgeInsets.only(bottom: bottomInset, left: 24, right: 24),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(PhosphorIcons.mapPinLine, size: 42, color: Colors.grey[400]),
+            const SizedBox(height: 12),
+            Text(
+              context.tr('order_status.tracking_unavailable'),
+              textAlign: TextAlign.center,
+              style: AppFonts.poppins(
+                color: Colors.grey[700],
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (trackingUrl != null) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      LalamoveWebViewCache.instance.evict(_cacheOrderKey);
+                      setState(() {
+                        _initWebView(trackingUrl);
+                      });
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(
+                      context.tr('common.retry'),
+                      style: AppFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      backgroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () => _openTrackingUrl(trackingUrl),
+                    icon: const Icon(
+                      PhosphorIcons.arrowSquareOut,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    label: Text(
+                      context.trArgs(
+                        'order_status.track_with_provider',
+                        {'provider': state.displayDeliveryProvider},
+                      ),
+                      style: AppFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
-          ),
+          ],
         ),
-      );
-    }
+      ),
+    );
   }
 
   Widget _buildStoreFallbackLogo() {

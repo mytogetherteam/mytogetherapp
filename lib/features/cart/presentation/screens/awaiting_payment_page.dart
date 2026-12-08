@@ -11,7 +11,9 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:dio/dio.dart';
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
 import '../../../../core/media/image_bytes_saver.dart';
 import '../../../../core/media/image_crop_helper.dart';
 import '../../../../core/media/picked_image.dart';
@@ -326,12 +328,21 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
   }
 
   bool _needsPaymentMethodFetch(ActiveOrderItem? order) {
-    if (order == null || order.paymentMethodId == null) return false;
+    if (order == null) return false;
+    if (order.isCompanySlipPayment) {
+      final hasDynQr =
+          order.companyQrPayload != null && order.companyQrPayload!.trim().isNotEmpty;
+      return !hasDynQr && _resolveQrUrl(order) == null && !_hasAccountDetails(order);
+    }
+    if (order.paymentMethodId == null) return false;
     return _resolveQrUrl(order) == null || !_hasAccountDetails(order);
   }
 
   String? _resolveQrUrl(ActiveOrderItem? order) {
-    String? qrUrl = order?.shopPaymentQrUrl ?? order?.paymentMethodImageUrl;
+    // For COMPANY_SLIP orders, never fall back to paymentMethodImageUrl (which may be a channel icon, not a bank QR).
+    String? qrUrl = order?.isCompanySlipPayment == true
+        ? order?.shopPaymentQrUrl
+        : (order?.shopPaymentQrUrl ?? order?.paymentMethodImageUrl);
     if (qrUrl == null || qrUrl.isEmpty) return null;
 
     qrUrl = qrUrl.replaceAll('\\', '/');
@@ -351,7 +362,77 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
 
   Future<void> _fetchPaymentMethodDetails() async {
     final order = ActiveOrderState.instance.getOrder(widget.orderId);
-    if (order == null || order.paymentMethodId == null) return;
+    if (order == null) return;
+
+    if (order.isCompanySlipPayment) {
+      final intId = int.tryParse(order.orderId.replaceAll('#', '')) ?? 0;
+      if (intId <= 0) return;
+      try {
+        final res = await ApiClient().dio.get(
+          '${ApiClient.apiPrefix}/user/orders/$intId/pay/company-qr',
+          options: const CacheOptions(
+            store: null,
+            policy: CachePolicy.refresh,
+          ).toOptions(),
+        );
+        final payload = res.data is Map ? (res.data['data'] ?? res.data) : null;
+        if (kDebugMode) {
+          debugPrint(
+            'AwaitingPaymentPage: /pay/company-qr ($intId) => ${res.statusCode} ${res.data}',
+          );
+        }
+        if (payload is Map) {
+          final qrPayload = (payload['qrPayload'] ??
+                  payload['qr_payload'] ??
+                  payload['companyQrPayload'] ??
+                  payload['promptpayPayload'] ??
+                  payload['qrData'] ??
+                  payload['payload'])
+              ?.toString();
+          final qrImageUrl = (payload['qrImageUrl'] ??
+                  payload['qr_image_url'] ??
+                  payload['qrUrl'] ??
+                  payload['qr'])
+              ?.toString();
+          final accName =
+              (payload['accountName'] ?? payload['account_name'])?.toString();
+          final accNum =
+              (payload['accountNumber'] ?? payload['account_number'])?.toString();
+          final expectedAmt = double.tryParse(
+            (payload['amount'] ?? payload['expectedPayAmount'])?.toString() ?? '',
+          );
+          final satangDisc = double.tryParse(
+            (payload['satangDiscount'] ?? payload['satang_discount'])?.toString() ?? '',
+          );
+          final expiresAtRaw =
+              (payload['expiresAt'] ?? payload['paymentExpiresAt'])?.toString();
+          final parsedExpiresAt =
+              expiresAtRaw != null ? DateTime.tryParse(expiresAtRaw) : null;
+          final isBridgeOnline = payload['bridgeOnline'] == true ||
+              payload['autoVerifyMode']?.toString().toUpperCase() == 'BANK_NOTI';
+          ActiveOrderState.instance.updatePaymentMethodDetails(
+            companyQrPayload: qrPayload,
+            qrUrl: qrImageUrl != null && qrImageUrl.isNotEmpty
+                ? FileUrlUtil.resolve(qrImageUrl)
+                : null,
+            accountName: accName,
+            accountNumber: accNum,
+            expectedPayAmount: expectedAmt,
+            satangDiscount: satangDisc,
+            paymentExpiresAt: parsedExpiresAt,
+            bridgeOnline: isBridgeOnline,
+            orderId: order.orderId,
+          );
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('Failed to fetch company QR details: $e');
+        }
+      }
+      return;
+    }
+
+    if (order.paymentMethodId == null) return;
     if (_resolveQrUrl(order) != null && _hasAccountDetails(order)) return;
 
     try {
@@ -589,11 +670,21 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
 
       if (picked == null || !mounted) return;
 
-      // Let the user crop the payment slip so the amount/reference is clear.
-      final cropped = await ImageCropHelper.crop(picked);
-      if (cropped == null || !mounted) return;
+      // Skip crop for COMPANY_SLIP bank transfers so EasySlip receives the sharp,
+      // full slip with its Bank of Thailand Mini-QR intact.
+      final activeOrder =
+          ActiveOrderState.instance.getOrder(widget.orderId) ??
+          ActiveOrderState.instance.primaryOrder;
+      final XFile finalFile;
+      if (activeOrder?.isCompanySlipPayment == true) {
+        finalFile = picked;
+      } else {
+        final cropped = await ImageCropHelper.crop(picked);
+        if (cropped == null || !mounted) return;
+        finalFile = cropped;
+      }
 
-      final image = await PickedImage.fromXFile(cropped);
+      final image = await PickedImage.fromXFile(finalFile);
       final sizeInMb = image.sizeInMb;
 
       if (sizeInMb > 5.0) {
@@ -710,6 +801,7 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
       // time or shop-requested re-upload) goes to PATCH /user/orders/:id/payment.
       // Both move the order to AWAITING_APPROVAL on success.
       final order = ActiveOrderState.instance.getOrder(widget.orderId);
+      bool autoVerified = false;
       if (_isPaymentReviseOrder(order)) {
         await OrderRepository().revisePaymentImage(
           orderId: intId,
@@ -720,13 +812,28 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
           'paymentImage': _receiptImage!.toMultipartFile(),
         });
 
-        await ApiClient().dio.patch(
+        final res = await ApiClient().dio.patch(
           '${ApiClient.apiPrefix}/user/orders/$intId/payment',
           data: formData,
         );
+        if (res.data is Map && res.data['autoVerified'] == true) {
+          autoVerified = true;
+          if (order != null) {
+            order.backendStatus = 'COOKING';
+            order.orderStatus = 2;
+            order.isPaymentChecking = false;
+            ActiveOrderState.instance.setOrderStatus(2, orderId: order.orderId);
+          }
+        }
       }
 
       if (mounted) {
+        if (autoVerified) {
+          AppDialog.showToast(
+            context,
+            'Payment verified automatically! Your order is now being prepared.',
+          );
+        }
         // Clear states and navigate
         Navigator.pushReplacement(
           context,
@@ -984,6 +1091,66 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
           });
           return const SizedBox.shrink();
         },
+      ),
+    );
+  }
+
+  Widget _buildDynamicPromptPayQr(String qrPayload, ActiveOrderItem order) {
+    final amountText = (order.totalAmount ?? widget.foodTotal).toFormattedPrice();
+    return RepaintBoundary(
+      key: _qrKey,
+      child: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0A3D62),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'THAI QR PAYMENT • PromptPay',
+                style: AppFonts.poppins(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: 210,
+              height: 210,
+              child: PrettyQrView.data(
+                data: qrPayload,
+                errorCorrectLevel: QrErrorCorrectLevel.M,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              order.paymentAccountName ?? 'MyTogether Co., Ltd.',
+              style: AppFonts.poppins(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: Colors.black87,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              amountText,
+              style: AppFonts.poppins(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.primary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1395,12 +1562,16 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
                   Builder(
                     builder: (context) {
                       final qrUrl = _resolveQrUrl(order);
-                      final showQr = qrUrl != null && !_qrLoadFailed;
+                      final dynamicQrPayload = order?.companyQrPayload?.trim();
+                      final hasDynamicQr =
+                          dynamicQrPayload != null && dynamicQrPayload.isNotEmpty;
+                      final showQr = hasDynamicQr || (qrUrl != null && !_qrLoadFailed);
                       final hasAccount = _hasAccountDetails(order);
                       final isLoadingDetails =
                           !showQr &&
                           !hasAccount &&
-                          order?.paymentMethodId != null;
+                          (order?.paymentMethodId != null ||
+                              order?.isCompanySlipPayment == true);
 
                       return Container(
                         width: double.infinity,
@@ -1491,8 +1662,42 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
                               ],
                             ),
                             const SizedBox(height: 16),
-                            if (hasAccount && order != null && !showQr)
-                              _buildAccountDetails(order),
+                            if (order?.isCompanySlipPayment == true) ...[
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF0FDF4),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0xFFBBF7D0),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      PhosphorIconsFill.shieldCheck,
+                                      size: 16,
+                                      color: Color(0xFF16A34A),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'MyTogether Official Account • Instant Auto-Verify after slip upload',
+                                        style: AppFonts.poppins(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: const Color(0xFF15803D),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             if (showQr)
                               Container(
                                 width: double.infinity,
@@ -1501,8 +1706,19 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(12),
                                 ),
-                                child: _buildQrImage(qrUrl),
+                                child: hasDynamicQr && order != null
+                                    ? _buildDynamicPromptPayQr(
+                                        dynamicQrPayload,
+                                        order,
+                                      )
+                                    : _buildQrImage(qrUrl!),
                               ),
+                            if (hasAccount &&
+                                order != null &&
+                                (!showQr || order.isCompanySlipPayment)) ...[
+                              if (showQr) const SizedBox(height: 14),
+                              _buildAccountDetails(order),
+                            ],
                             if (isLoadingDetails)
                               const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 32),
@@ -2066,9 +2282,13 @@ class _AwaitingPaymentPageState extends State<AwaitingPaymentPage>
                               style: AppFonts.poppins(fontSize: 12, color: Colors.grey[600]),
                             ),
                             Text(
-                              order.usesPayNowTotal == true
-                                ? order.resolvedPayNowTotal(fallbackDeliveryFee: widget.deliveryFee).toFormattedPrice()
-                                : (order.displayTotalAmount ?? order.resolvedGrandTotal(fallbackDeliveryFee: order.deliveryFee ?? widget.deliveryFee).toFormattedPrice()),
+                              (order.isCompanySlipPayment &&
+                                      order.expectedPayAmount != null &&
+                                      order.expectedPayAmount! > 0)
+                                  ? order.expectedPayAmount!.toFormattedPrice()
+                                  : order.usesPayNowTotal == true
+                                      ? order.resolvedPayNowTotal(fallbackDeliveryFee: widget.deliveryFee).toFormattedPrice()
+                                      : (order.displayTotalAmount ?? order.resolvedGrandTotal(fallbackDeliveryFee: order.deliveryFee ?? widget.deliveryFee).toFormattedPrice()),
                               style: AppFonts.poppins(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.primary),
                             ),
                           ],

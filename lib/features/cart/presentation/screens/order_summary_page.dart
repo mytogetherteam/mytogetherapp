@@ -70,6 +70,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
   bool _isDelivery = true;
   // bool _isPriorityDelivery = true; // TODO: re-enable with delivery options UI
   int? _selectedPaymentMethodId;
+  /// Hide Omise/TrueMoney direct checkout while PAYMENT_MODE=COMPANY_SLIP (EasySlip).
+  /// Flip to `true` in the future if Omise is re-enabled.
+  static const bool _enableOmiseDirectCheckout = false;
   String _selectedDirectChannel = 'PROMPTPAY';
   Restaurant? _restaurant;
 
@@ -1329,7 +1332,9 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
       final effectivePaymentChannel = serverPaymentChannel ??
           ((_enableCodCheckout && _selectedDirectChannel == 'COD')
               ? 'COD'
-              : (isVerified ? 'OMISE' : null));
+              : (isVerified
+                  ? (_enableOmiseDirectCheckout ? 'OMISE' : 'COMPANY_SLIP')
+                  : null));
       ActiveOrderState.instance.setActiveOrder(
         storeName: widget.store.name,
         restaurantName: _restaurant?.name ?? widget.store.name,
@@ -3104,49 +3109,50 @@ class _OrderSummaryPageState extends State<OrderSummaryPage> {
           ),
           paymentTypes: paymentTypes,
         ),
-        const SizedBox(height: 12),
-
-        // 2. TrueMoney Wallet (Moved to 2nd place, clean white icon without black corners)
-        _buildDirectMethodTile(
-          channelKey: 'TRUEMONEY',
-          title: context.tr('payment.truemoney_title'),
-          subtitle: context.tr('payment.truemoney_subtitle'),
-          badgeText: context.tr('payment.truemoney_badge'),
-          badgeColor: const Color(0xFFFF8200),
-          iconWidget: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: trueMoneyIconUrl != null
-                  ? Transform.scale(
-                      scale: 1.15,
-                      child: CachedNetworkImage(
-                        memCacheWidth: 108,
-                        imageUrl: trueMoneyIconUrl,
-                        fit: BoxFit.contain,
-                        errorWidget: (_, url, error) => const Icon(
-                          PhosphorIconsFill.wallet,
-                          color: Color(0xFFFF8200),
-                          size: 22,
+        // 2. TrueMoney Wallet (Omise-only — hidden while _enableOmiseDirectCheckout is false)
+        if (_enableOmiseDirectCheckout) ...[
+          const SizedBox(height: 12),
+          _buildDirectMethodTile(
+            channelKey: 'TRUEMONEY',
+            title: context.tr('payment.truemoney_title'),
+            subtitle: context.tr('payment.truemoney_subtitle'),
+            badgeText: context.tr('payment.truemoney_badge'),
+            badgeColor: const Color(0xFFFF8200),
+            iconWidget: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: trueMoneyIconUrl != null
+                    ? Transform.scale(
+                        scale: 1.15,
+                        child: CachedNetworkImage(
+                          memCacheWidth: 108,
+                          imageUrl: trueMoneyIconUrl,
+                          fit: BoxFit.contain,
+                          errorWidget: (_, url, error) => const Icon(
+                            PhosphorIconsFill.wallet,
+                            color: Color(0xFFFF8200),
+                            size: 22,
+                          ),
                         ),
+                      )
+                    : const Icon(
+                        PhosphorIconsFill.wallet,
+                        color: Color(0xFFFF8200),
+                        size: 22,
                       ),
-                    )
-                  : const Icon(
-                      PhosphorIconsFill.wallet,
-                      color: Color(0xFFFF8200),
-                      size: 22,
-                    ),
+              ),
             ),
+            paymentTypes: paymentTypes,
           ),
-          paymentTypes: paymentTypes,
-        ),
+        ],
 
 
         // 4. Cash on Delivery (if enabled for pickup or allowed delivery)

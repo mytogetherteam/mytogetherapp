@@ -14,6 +14,7 @@ import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/price_formatter.dart';
 import '../../order/data/repositories/order_repository.dart';
 import '../../order/data/models/order_history_dto.dart';
+import 'lalamove_webview_cache.dart';
 import '../presentation/utils/revise_reason_parser.dart';
 import '../../../core/utils/order_tax.dart';
 import 'order_shop_coupon_info.dart';
@@ -110,6 +111,11 @@ class ActiveOrderItem {
   String? riderProfileUrl;
   String? deliveryTrackingUrl;
   String? shopPaymentQrUrl;
+  String? companyQrPayload;
+  double? expectedPayAmount;
+  double? satangDiscount;
+  DateTime? paymentExpiresAt;
+  bool bridgeOnline;
   int? paymentMethodId;
   String? paymentMethodImageUrl;
   String? paymentAccountNumber;
@@ -175,9 +181,13 @@ class ActiveOrderItem {
   String? omiseAuthorizeUri;
   bool get isCodPayment =>
       (paymentChannel ?? '').toUpperCase() == 'COD';
+  bool get isCompanySlipPayment =>
+      !isCodPayment &&
+      (paymentChannel ?? '').toUpperCase() == 'COMPANY_SLIP';
   bool get isOmisePayment =>
       !isCodPayment &&
-      ((paymentChannel ?? '').toUpperCase() == 'OMISE' || (isVerified && paymentChannel != 'SLIP'));
+      !isCompanySlipPayment &&
+      (paymentChannel ?? '').toUpperCase() == 'OMISE';
 
   bool get isPickupFulfillment {
     final type = (orderType ?? '').toUpperCase();
@@ -330,6 +340,11 @@ class ActiveOrderItem {
     this.riderProfileUrl,
     this.deliveryTrackingUrl,
     this.shopPaymentQrUrl,
+    this.companyQrPayload,
+    this.expectedPayAmount,
+    this.satangDiscount,
+    this.paymentExpiresAt,
+    this.bridgeOnline = false,
     this.deliveryAddress,
     this.restaurantAddress,
     this.userLocationName,
@@ -446,6 +461,7 @@ class ActiveOrderItem {
     'isRiderNear': isRiderNear,
     'deliveryTrackingUrl': deliveryTrackingUrl,
     'shopPaymentQrUrl': shopPaymentQrUrl,
+    'companyQrPayload': companyQrPayload,
     'deliveryAddress': deliveryAddress,
     'restaurantAddress': restaurantAddress,
     'userLocationName': userLocationName,
@@ -544,14 +560,32 @@ class ActiveOrderItem {
                     json['driver']['mobile'] ??
                     json['driver']['phone_number'])
                 : null),
-        riderProfileUrl: json['riderProfileUrl'] ?? (json['driver'] != null ? json['driver']['profileUrl'] : null),
+        riderProfileUrl: json['riderProfileUrl'] ??
+            json['driverProfileUrl'] ??
+            json['driverPhoto'] ??
+            json['driverAvatar'] ??
+            json['riderAvatar'] ??
+            json['lalamoveDriverAvatar'] ??
+            (json['driver'] != null
+                ? (json['driver']['profileUrl'] ??
+                    json['driver']['photo'] ??
+                    json['driver']['avatar'])
+                : null),
         riderVehicleNumber: json['riderVehicleNumber'] ?? (json['driver'] != null ? json['driver']['vehicleNo'] : null),
         riderRemainingMins: (json['riderRemainingMins'] ?? json['remainingMins']) as int?,
         riderRemainingKm: ((json['riderRemainingKm'] ?? json['remainingKm']) as num?)?.toDouble(),
         isRiderNear: json['isRiderNear'] == true || json['isNear'] == true,
         paymentChannel: json['paymentChannel'] ?? json['payment_channel'],
-        deliveryTrackingUrl: json['deliveryTrackingUrl'] ?? json['trackingUrl'],
+        deliveryTrackingUrl: json['deliveryTrackingUrl'] ??
+            json['delivery_tracking_url'] ??
+            json['trackingUrl'] ??
+            json['tracking_url'] ??
+            json['shareLink'] ??
+            json['share_link'] ??
+            json['lalamoveShareLink'] ??
+            json['lalamove_share_link'],
         shopPaymentQrUrl: json['shopPaymentQrUrl'],
+        companyQrPayload: json['companyQrPayload'],
         deliveryAddress: parseDeliveryAddressValue(json['deliveryAddress']),
         restaurantAddress: json['restaurantAddress'],
         userLocationName: json['userLocationName'],
@@ -667,7 +701,13 @@ class ActiveOrderState extends ChangeNotifier {
   ActiveOrderItem? get primaryOrder => _primary;
 
   void _purgeTerminalOrders() {
-    _orders.removeWhere((_, o) => o.orderStatus == 4 || o.orderStatus == -1);
+    _orders.removeWhere((id, o) {
+      final isTerminal = o.orderStatus == 4 || o.orderStatus == -1;
+      if (isTerminal) {
+        LalamoveWebViewCache.instance.evict(id);
+      }
+      return isTerminal;
+    });
     if (_primaryOrderId != null && !_orders.containsKey(_primaryOrderId)) {
       _primaryOrderId = activeOrdersList.isNotEmpty
           ? activeOrdersList.last.orderId
@@ -788,6 +828,7 @@ class ActiveOrderState extends ChangeNotifier {
   String? get statusLabelMm => _primary?.statusLabelMm;
   int get orderStatus => _primary?.orderStatus ?? 0;
   String? get paymentChannel => _primary?.paymentChannel;
+  bool get isCompanySlipPayment => _primary?.isCompanySlipPayment ?? false;
   bool get isOmisePayment => _primary?.isOmisePayment ?? false;
   bool get isCodPayment => _primary?.isCodPayment ?? false;
   bool get isPickupFulfillment => _primary?.isPickupFulfillment ?? false;
@@ -1040,7 +1081,9 @@ class ActiveOrderState extends ChangeNotifier {
       lastOrderNo: lastOrderNo,
       isFreeDelivery: isFreeDelivery,
       isVerified: isVerified,
-      paymentChannel: paymentChannel == 'COD' ? 'COD' : (isVerified ? 'OMISE' : paymentChannel),
+      paymentChannel: paymentChannel != null && paymentChannel.isNotEmpty
+          ? paymentChannel
+          : (isVerified ? 'COMPANY_SLIP' : paymentChannel),
       preferredOmiseMethod: preferredOmiseMethod,
     );
     saveToPrefs();
@@ -1079,15 +1122,17 @@ class ActiveOrderState extends ChangeNotifier {
     }
     if (paymentChannel == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
-    } else if (item.isVerified) {
-      item.paymentChannel = 'OMISE';
     } else if (paymentChannel != null && paymentChannel.isNotEmpty) {
       item.paymentChannel = paymentChannel;
+    } else if (item.isVerified && (item.paymentChannel == null || item.paymentChannel!.isEmpty)) {
+      item.paymentChannel = 'COMPANY_SLIP';
     }
     item.paymentMethod = paymentMethod;
     item.paymentMethodId = paymentMethodId;
     item.paymentMethodImageUrl = paymentMethodImageUrl;
-    if (paymentMethodImageUrl != null && paymentMethodImageUrl.isNotEmpty) {
+    if (!item.isCompanySlipPayment &&
+        paymentMethodImageUrl != null &&
+        paymentMethodImageUrl.isNotEmpty) {
       item.shopPaymentQrUrl ??= paymentMethodImageUrl;
     }
     item.orderItems = List.from(items);
@@ -1096,13 +1141,14 @@ class ActiveOrderState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Marks an active order as verified, enforcing Omise direct payment channel unless COD.
+  /// Marks an active order as verified; preserves explicit paymentChannel (COMPANY_SLIP / OMISE / COD).
   void markOrderVerified(String orderId) {
     final item = _orders[orderId] ?? _orders[orderId.replaceAll('#', '')];
     if (item != null) {
       item.isVerified = true;
-      if ((item.paymentChannel ?? '').toUpperCase() != 'COD') {
-        item.paymentChannel = 'OMISE';
+      final current = (item.paymentChannel ?? '').toUpperCase();
+      if (current != 'COD' && current != 'OMISE' && current != 'COMPANY_SLIP') {
+        item.paymentChannel = 'COMPANY_SLIP';
       }
       saveToPrefs();
       notifyListeners();
@@ -1573,8 +1619,30 @@ class ActiveOrderState extends ChangeNotifier {
       item.estimatedTime = '$waitMins mins';
     }
 
+    final lalamoveMap = data['lalamove'] is Map ? data['lalamove'] as Map : null;
+    final deliveryMap = data['delivery'] is Map ? data['delivery'] as Map : null;
     var trackingUrl = _parseSafeString(
-      data['deliveryTrackingUrl'] ?? data['trackingUrl'],
+      data['deliveryTrackingUrl'] ??
+          data['delivery_tracking_url'] ??
+          data['trackingUrl'] ??
+          data['tracking_url'] ??
+          data['shareLink'] ??
+          data['share_link'] ??
+          data['lalamoveShareLink'] ??
+          data['lalamove_share_link'] ??
+          (lalamoveMap != null
+              ? (lalamoveMap['shareLink'] ??
+                  lalamoveMap['share_link'] ??
+                  lalamoveMap['trackingUrl'] ??
+                  lalamoveMap['tracking_url'])
+              : null) ??
+          (deliveryMap != null
+              ? (deliveryMap['shareLink'] ??
+                  deliveryMap['share_link'] ??
+                  deliveryMap['deliveryTrackingUrl'] ??
+                  deliveryMap['trackingUrl'] ??
+                  deliveryMap['tracking_url'])
+              : null),
     );
     if (trackingUrl != null && trackingUrl.isNotEmpty) {
       if (!trackingUrl.startsWith('http://') &&
@@ -1590,6 +1658,31 @@ class ActiveOrderState extends ChangeNotifier {
     if (qrUrl != null && qrUrl.isNotEmpty) {
       final fullQr = _getFullUrl(qrUrl);
       if (_isValidUrl(fullQr)) item.shopPaymentQrUrl = fullQr;
+    } else if (data.containsKey('shopPaymentQrUrl') &&
+        (data['paymentChannel']?.toString().toUpperCase() == 'COMPANY_SLIP' ||
+            item.isCompanySlipPayment)) {
+      item.shopPaymentQrUrl = null;
+    }
+
+    final companyPaymentMap = data['companyPayment'] is Map
+        ? data['companyPayment'] as Map
+        : null;
+    final rawCompanyQrPayload = _parseSafeString(
+      data['companyQrPayload'] ??
+          data['company_qr_payload'] ??
+          data['qrPayload'] ??
+          data['qr_payload'] ??
+          data['promptpayPayload'] ??
+          (companyPaymentMap != null
+              ? (companyPaymentMap['qrPayload'] ??
+                  companyPaymentMap['qr_payload'] ??
+                  companyPaymentMap['companyQrPayload'] ??
+                  companyPaymentMap['promptpayPayload'] ??
+                  companyPaymentMap['payload'])
+              : null),
+    );
+    if (rawCompanyQrPayload != null && rawCompanyQrPayload.isNotEmpty) {
+      item.companyQrPayload = rawCompanyQrPayload;
     }
 
     final accNumber = _parseSafeString(data['paymentAccountNumber'] ?? data['shopPaymentAccountNumber'] ?? data['accountNumber']);
@@ -1625,10 +1718,10 @@ class ActiveOrderState extends ChangeNotifier {
     final pChannel = _parseSafeString(data['paymentChannel'] ?? data['payment_channel']);
     if (pChannel?.toUpperCase() == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
-    } else if (item.isVerified) {
-      item.paymentChannel = 'OMISE';
     } else if (pChannel != null && pChannel.isNotEmpty) {
-      item.paymentChannel = pChannel;
+      item.paymentChannel = pChannel.toUpperCase();
+    } else if (item.isVerified && (item.paymentChannel == null || item.paymentChannel!.isEmpty)) {
+      item.paymentChannel = 'COMPANY_SLIP';
     }
 
     final rawProof = data['proofPhotoUrl'] ??
@@ -1720,10 +1813,10 @@ class ActiveOrderState extends ChangeNotifier {
     }
     if (pChannel?.toUpperCase() == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
-    } else if (item.isVerified) {
-      item.paymentChannel = 'OMISE';
     } else if (pChannel != null && pChannel.isNotEmpty) {
-      item.paymentChannel = pChannel;
+      item.paymentChannel = pChannel.toUpperCase();
+    } else if (item.isVerified && (item.paymentChannel == null || item.paymentChannel!.isEmpty)) {
+      item.paymentChannel = 'COMPANY_SLIP';
     } else {
       item.paymentChannel ??= 'SLIP';
     }
@@ -1736,6 +1829,15 @@ class ActiveOrderState extends ChangeNotifier {
     }
     if (data['orderType'] != null) {
       item.orderType = _parseSafeString(data['orderType']);
+    }
+    if (!item.isPickupFulfillment &&
+        item.orderStatus >= 2 &&
+        item.orderStatus < 4 &&
+        LalamoveWebViewCache.isLalamoveShareUrl(item.deliveryTrackingUrl)) {
+      LalamoveWebViewCache.instance.prewarm(
+        orderId: item.orderId,
+        trackingUrl: item.deliveryTrackingUrl!,
+      );
     }
     if (data['lastOrderNo'] != null) {
       item.lastOrderNo = _parseSafeString(data['lastOrderNo']);
@@ -2151,14 +2253,39 @@ class ActiveOrderState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updatePaymentMethodDetails({String? imageUrl, String? qrUrl, String? accountNumber, String? accountName, String? orderId}) {
-    final targetId = orderId ?? this.orderId;
-    if (targetId == null || !_orders.containsKey(targetId)) return;
-    final item = _orders[targetId]!;
+  void updatePaymentMethodDetails({
+    String? imageUrl,
+    String? qrUrl,
+    String? companyQrPayload,
+    String? accountNumber,
+    String? accountName,
+    double? expectedPayAmount,
+    double? satangDiscount,
+    DateTime? paymentExpiresAt,
+    bool? bridgeOnline,
+    String? orderId,
+  }) {
+    final item = _findTrackedOrder(orderId ?? this.orderId);
+    if (item == null) return;
     if (qrUrl != null && qrUrl.isNotEmpty) item.shopPaymentQrUrl = qrUrl;
+    if (companyQrPayload != null && companyQrPayload.isNotEmpty) {
+      item.companyQrPayload = companyQrPayload;
+    }
     if (imageUrl != null && imageUrl.isNotEmpty) item.paymentMethodImageUrl = imageUrl;
     if (accountNumber != null && accountNumber.isNotEmpty) item.paymentAccountNumber = accountNumber;
     if (accountName != null && accountName.isNotEmpty) item.paymentAccountName = accountName;
+    if (expectedPayAmount != null && expectedPayAmount > 0) {
+      item.expectedPayAmount = expectedPayAmount;
+    }
+    if (satangDiscount != null && satangDiscount >= 0) {
+      item.satangDiscount = satangDiscount;
+    }
+    if (paymentExpiresAt != null) {
+      item.paymentExpiresAt = paymentExpiresAt;
+    }
+    if (bridgeOnline != null) {
+      item.bridgeOnline = bridgeOnline;
+    }
     saveToPrefs();
     notifyListeners();
   }
@@ -2423,7 +2550,9 @@ class ActiveOrderState extends ChangeNotifier {
           : null,
       isFreeDelivery: o.isFreeDelivery,
       isVerified: o.isVerified,
-      paymentChannel: o.paymentChannel == 'COD' ? 'COD' : (o.isVerified ? 'OMISE' : o.paymentChannel),
+      paymentChannel: (o.paymentChannel != null && o.paymentChannel!.isNotEmpty)
+          ? o.paymentChannel!.toUpperCase()
+          : (o.isVerified ? 'COMPANY_SLIP' : o.paymentChannel),
       transactionDiscount: o.transactionDiscount,
       displayTransactionDiscount: o.displayTransactionDiscount,
     );
@@ -2436,10 +2565,10 @@ class ActiveOrderState extends ChangeNotifier {
     }
     if (o.paymentChannel == 'COD' || item.paymentChannel == 'COD') {
       item.paymentChannel = 'COD';
-    } else if (o.isVerified) {
-      item.paymentChannel = 'OMISE';
     } else if (o.paymentChannel != null && o.paymentChannel!.isNotEmpty) {
-      item.paymentChannel = o.paymentChannel;
+      item.paymentChannel = o.paymentChannel!.toUpperCase();
+    } else if (item.isVerified && (item.paymentChannel == null || item.paymentChannel!.isEmpty)) {
+      item.paymentChannel = 'COMPANY_SLIP';
     }
     if (o.lastOrderNo != null && o.lastOrderNo!.isNotEmpty) {
       item.lastOrderNo = o.lastOrderNo;

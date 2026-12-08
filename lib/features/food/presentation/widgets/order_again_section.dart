@@ -63,7 +63,7 @@ class _OrderAgainSectionState extends State<OrderAgainSection>
         if (shops.isEmpty) return const SizedBox.shrink();
 
         return Padding(
-          padding: const EdgeInsets.only(bottom: 28),
+          padding: const EdgeInsets.only(bottom: 26),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

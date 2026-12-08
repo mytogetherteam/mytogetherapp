@@ -244,34 +244,34 @@ class _FoodPageState extends State<FoodPage> {
                         const SizedBox(height: 28),
                         if (_showDiscountAndCollectionRails) ...[
                           const CollectionsSection(),
-                          const SizedBox(height: 28),
+                          const SizedBox(height: 26),
                         ],
+                        const FlashEventsSection(
+                          radiusKm: 20,
+                          topGap: 0,
+                          gapBelow: 26,
+                        ),
                         const OrderAgainSection(),
                         const AllShopMyDaysSection(),
-                        const SizedBox(height: 28),
                         const FoodLeaderboardSection(),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 26),
                         const FoodPromotionsCarousel(),
                         CouponRailSection(
                           key: ValueKey('food_eb_coupons_$_refreshKey'),
                           title: context.tr('coupon.discounts_title'),
                           target: 'EARLY_BIRD',
-                          topGap: 28,
+                          topGap: 26,
                         ),
                         CouponRailSection(
                           key: ValueKey('food_coupons_$_refreshKey'),
                           title: context.tr('coupon.coupons_title'),
                           target: 'ALL',
                         ),
-                        if (_showDiscountAndCollectionRails) ...[
-                          const SizedBox(height: 28),
+                        if (_showDiscountAndCollectionRails)
                           FoodDiscountSelectionSection(
                             key: ValueKey('discount_$_refreshKey'),
                           ),
-                          const SizedBox(height: 32),
-                        ] else
-                          const SizedBox(height: 32),
-                        const FlashEventsSection(radiusKm: 20),
+                        const SizedBox(height: 26),
                         const FoodRestaurantsSection(),
                         const TrendingShopsSection(),
                         PopularBrandsSection(

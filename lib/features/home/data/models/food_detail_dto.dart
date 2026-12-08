@@ -1,5 +1,6 @@
 import '../../../../core/utils/image_utils.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../flash_items_cache.dart';
 import 'shop_dto.dart';
 
 class ApiResponseFoodDetailDto {
@@ -45,6 +46,8 @@ class FoodDetailDto {
   final List<MenuItemOptionGroupDto> optionGroups;
   final bool isFavorite;
   final bool isAvailable;
+  final bool isFlash;
+  final DateTime? flashEndsAt;
 
   final CuisineTypeDto? cuisineType;
 
@@ -83,6 +86,8 @@ class FoodDetailDto {
     this.optionGroups = const [],
     required this.isFavorite,
     this.isAvailable = true,
+    this.isFlash = false,
+    this.flashEndsAt,
     this.cuisineType,
   })  : _name = name,
         _shopName = shopName;
@@ -94,10 +99,37 @@ class FoodDetailDto {
     final shop = json['shop'] is Map
         ? Map<String, dynamic>.from(json['shop'] as Map)
         : null;
+    final id = int.tryParse(json['id']?.toString() ?? '') ?? 0;
+    final resolvedShopId = int.tryParse((json['shopId'] ?? shop?['id'])?.toString() ?? '');
+    final flashEventMap = json['flashEvent'] is Map
+        ? Map<String, dynamic>.from(json['flashEvent'] as Map)
+        : null;
+    final rawFlashEnds = json['flashEndsAt'] ??
+        json['flash_ends_at'] ??
+        json['flashEndTime'] ??
+        flashEventMap?['endTime'] ??
+        flashEventMap?['endsAt'];
+    final flashEndsAt = rawFlashEnds != null
+        ? DateTime.tryParse(rawFlashEnds.toString())?.toLocal()
+        : null;
+    final isFlash = json['isFlash'] == true ||
+        json['is_flash'] == true ||
+        json['isFlashSale'] == true ||
+        (flashEventMap != null &&
+            (flashEventMap['phase'] == null ||
+                flashEventMap['phase']?.toString() == 'LIVE'));
+    if (isFlash && id > 0) {
+      FlashItemsCache.instance.recordFromItem(
+        menuItemId: id,
+        shopId: resolvedShopId ?? 0,
+        isFlash: true,
+        endsAt: flashEndsAt,
+      );
+    }
 
     return FoodDetailDto(
-      id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
-      shopId: json['shopId'] ?? shop?['id'],
+      id: id,
+      shopId: resolvedShopId,
       shopName: (json['shopName'] as String? ??
           json['shopNameEn'] as String? ??
           shop?['nameEn'] as String?),
@@ -133,6 +165,8 @@ class FoodDetailDto {
       optionGroups: _optionGroupsFromJson(json),
       isFavorite: json['isFavorite'] ?? false,
       isAvailable: json['isAvailable'] as bool? ?? true,
+      isFlash: isFlash,
+      flashEndsAt: flashEndsAt,
     );
   }
 }

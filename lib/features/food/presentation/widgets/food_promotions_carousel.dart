@@ -145,7 +145,6 @@ class _FoodPromotionsCarouselState extends State<FoodPromotionsCarousel> {
                 ),
               ),
             ),
-          const SizedBox(height: 8),
         ],
       ),
     );

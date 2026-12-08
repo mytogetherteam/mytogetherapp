@@ -43,6 +43,8 @@ import '../widgets/restaurant_open_status.dart';
 import '../widgets/my_together_verified_badge.dart';
 import '../../data/restaurant_order_availability.dart';
 import '../../data/shop_order_state_cache.dart';
+import '../../data/flash_items_cache.dart';
+import '../widgets/flash_highlight_widgets.dart';
 import '../../data/models/shop_feed_item_dto.dart';
 import '../../../../core/presentation/utils/pagination_scroll.dart';
 import '../../../../core/presentation/widgets/pagination_list_footer.dart';
@@ -203,6 +205,8 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
 
     final shopId = int.tryParse(widget.id) ?? 0;
     OrderedBeforeStore.instance.ensureLoaded();
+    FlashItemsCache.instance.addListener(_onFlashCacheChanged);
+    FlashItemsCache.instance.ensureLoaded();
 
     // Keep the favorite heart in sync with the global wishlist source of truth
     // so it always matches the cards/wishlist tab, regardless of where the
@@ -1043,6 +1047,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
   void dispose() {
     App.routeObserver.unsubscribe(this);
     WishlistRepository.instance.removeListener(_onWishlistChanged);
+    FlashItemsCache.instance.removeListener(_onFlashCacheChanged);
     _menuUpdateSubscription?.cancel();
     _shopProfileUpdateSubscription?.cancel();
     _refreshDebounce?.cancel();
@@ -2580,6 +2585,32 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
 
     final groups = _buildCategoryGroups();
 
+    // If this shop has >= 1 live flash dish, show ONE compact Obsidian Flash Strip
+    // with a single shared countdown at the top of the Menu section (zero per-card timers).
+    int liveFlashCount = 0;
+    DateTime? earliestFlashEnd;
+    for (final item in _menuItems) {
+      final flash = _resolveItemFlash(item);
+      if (!flash.isFlash) continue;
+      liveFlashCount++;
+      final end = flash.endsAt;
+      if (end != null &&
+          (earliestFlashEnd == null || end.isBefore(earliestFlashEnd))) {
+        earliestFlashEnd = end;
+      }
+    }
+    if (liveFlashCount > 0) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: FlashShopCompactStrip(
+            flashCount: liveFlashCount,
+            earliestEndsAt: earliestFlashEnd,
+            onExpired: _onFlashExpired,
+          ),
+        ),
+      );
+    }
+
     for (int i = 0; i < groups.length; i++) {
       final group = groups[i];
       if (group.title != null && group.title!.isNotEmpty) {
@@ -2672,6 +2703,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
       delegate: SliverChildBuilderDelegate((context, i) {
         final item = items[i];
         final isTarget = item.id.toString() == _targetMenuItemId;
+        final flash = _resolveItemFlash(item);
         final card = FoodMenuItemCard(
           id: item.id.toString(),
           restaurantId: item.shopId.toString(),
@@ -2695,10 +2727,35 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
           publishStatus: item.publishStatus,
           orderAvailability: _orderAvailability,
           isHighlighted: isTarget,
+          isFlash: flash.isFlash,
+          flashEndsAt: flash.endsAt,
         );
         return isTarget ? Container(key: _targetMenuKey, child: card) : card;
       }, childCount: items.length),
     );
+  }
+
+  void _onFlashCacheChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onFlashExpired() {
+    FlashItemsCache.instance.ensureLoaded(force: true);
+    _fetchMenu(isInitial: true, silent: true);
+  }
+
+  ({bool isFlash, DateTime? endsAt}) _resolveItemFlash(ShopFeedItemDto item) {
+    final now = DateTime.now();
+    final dtoFlashLive = item.isFlash &&
+        (item.flashEndsAt == null || item.flashEndsAt!.isAfter(now));
+    final cached = FlashItemsCache.instance.metaForMenuItem(item.id);
+    if (dtoFlashLive) {
+      return (isFlash: true, endsAt: item.flashEndsAt ?? cached?.endsAt);
+    }
+    if (cached != null) {
+      return (isFlash: true, endsAt: cached.endsAt);
+    }
+    return (isFlash: false, endsAt: null);
   }
 
   Widget _buildCategoryHeader(String title, {double topPadding = 14.0}) {

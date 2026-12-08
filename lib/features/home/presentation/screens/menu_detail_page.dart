@@ -17,6 +17,8 @@ import '../../../cart/data/models/cart_dto.dart';
 import '../../data/restaurant_data.dart';
 import '../../data/restaurant_order_availability.dart';
 import '../../data/shop_order_state_cache.dart';
+import '../../data/flash_items_cache.dart';
+import '../widgets/flash_highlight_widgets.dart';
 import '../../data/repositories/restaurant_repository.dart';
 import '../../../auth/data/repositories/user_location_repository.dart';
 import '../widgets/order_unavailability_ui.dart';
@@ -63,6 +65,8 @@ class MenuDetailPage extends StatefulWidget {
     this.initialInstructions,
     this.cartItemId,
     this.isFavorite,
+    this.isFlash = false,
+    this.flashEndsAt,
     this.onItemAdded,
   });
 
@@ -72,6 +76,8 @@ class MenuDetailPage extends StatefulWidget {
   final String? initialInstructions;
   final String? cartItemId;
   final bool? isFavorite;
+  final bool isFlash;
+  final DateTime? flashEndsAt;
 
   /// Invoked after a successful add-to-cart instead of the default
   /// `Navigator.pop`. The search flow uses this to redirect the user to the
@@ -146,6 +152,8 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
 
     _fetchFoodDetails();
     _loadShopContext();
+    FlashItemsCache.instance.addListener(_onFlashCacheChanged);
+    FlashItemsCache.instance.ensureLoaded();
 
     ShopOrderStateCache.instance.ensureListening();
     _orderStateListener = () {
@@ -170,6 +178,44 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
     _hoursRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void _onFlashCacheChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onFlashExpired() {
+    FlashItemsCache.instance.ensureLoaded(force: true);
+    _fetchFoodDetails();
+    if (mounted) setState(() {});
+  }
+
+  DateTime? get _resolvedFlashEndsAt {
+    final food = _currentFood;
+    if (food != null && food.flashEndsAt != null) return food.flashEndsAt;
+    final menuId = int.tryParse(widget.id) ?? 0;
+    final cached = FlashItemsCache.instance.metaForMenuItem(menuId);
+    if (cached?.endsAt != null) return cached!.endsAt;
+    return widget.flashEndsAt;
+  }
+
+  bool get _isLiveFlash {
+    final now = DateTime.now();
+    final food = _currentFood;
+    if (food != null &&
+        food.isFlash &&
+        (food.flashEndsAt == null || food.flashEndsAt!.isAfter(now))) {
+      return true;
+    }
+    final menuId = int.tryParse(widget.id) ?? 0;
+    if (FlashItemsCache.instance.metaForMenuItem(menuId) != null) {
+      return true;
+    }
+    if (widget.isFlash &&
+        (widget.flashEndsAt == null || widget.flashEndsAt!.isAfter(now))) {
+      return true;
+    }
+    return false;
   }
 
   Future<void> _loadShopContext() async {
@@ -472,6 +518,7 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
   @override
   void dispose() {
     CartManager.instance.removeListener(_onCartChanged);
+    FlashItemsCache.instance.removeListener(_onFlashCacheChanged);
     _hoursRefreshTimer?.cancel();
     ShopOrderStateCache.instance.removeListener(_orderStateListener);
     _instructionsController.dispose();
@@ -595,6 +642,11 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
                                 .menuItemBannerText(context),
                             reason: _orderAvailability!.reason,
                           ),
+                        if (_isLiveFlash)
+                          FlashMenuDetailBanner(
+                            endsAt: _resolvedFlashEndsAt,
+                            onExpired: _onFlashExpired,
+                          ),
                         const SizedBox(height: 0),
                         // Title
                         Text(
@@ -624,6 +676,8 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
 
                         // Price
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
                           children: [
                             GradientText(
                               (() {
@@ -641,10 +695,62 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
                                     );
                               })(),
                               style: AppFonts.poppins(
-                                fontSize: 16,
+                                fontSize: _isLiveFlash ? 18 : 16,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
+                            if (_isLiveFlash) ...[
+                              if (_currentFood?.originalPrice != null &&
+                                  _currentFood!.originalPrice! >
+                                      _computeUnitPrice()) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  _currentFood!.originalPrice!
+                                      .toStringAsFixed(0)
+                                      .toFormattedPrice(
+                                        currency:
+                                            _currentFood?.currency ??
+                                            widget.currency,
+                                      ),
+                                  style: AppFonts.poppins(
+                                    fontSize: 13,
+                                    color: Colors.grey[500],
+                                    decoration: TextDecoration.lineThrough,
+                                  ),
+                                ),
+                              ] else ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        AppColors.primary.withValues(alpha: 0.12),
+                                        AppColors.secondary.withValues(alpha: 0.14),
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(
+                                      color: AppColors.secondary
+                                          .withValues(alpha: 0.35),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: GradientText(
+                                    context.tr('home.flash_price_tag'),
+                                    gradient: AppColors.primaryGradient,
+                                    style: AppFonts.poppins(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.15,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ],
                         ),
                         const SizedBox(height: 12),
