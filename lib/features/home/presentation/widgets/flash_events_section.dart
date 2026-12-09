@@ -43,11 +43,16 @@ class FlashEventsSection extends StatefulWidget {
   /// "Restaurants Nearby" still adds its own top gap.
   final double gapBelow;
 
+  /// Notified whenever the live flash deals presence changes (e.g. `false` when
+  /// signed out or no flash event is currently live; `true` when 1+ deals exist).
+  final ValueChanged<bool>? onHasLiveDealsChanged;
+
   const FlashEventsSection({
     super.key,
     this.radiusKm = 20,
     this.topGap = 12,
     this.gapBelow = 36,
+    this.onHasLiveDealsChanged,
   });
 
   @override
@@ -118,6 +123,17 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
   /// The end instant we already reloaded for, so a clock that is still at
   /// zero cannot request another fetch on every rebuild.
   DateTime? _reloadedForEnd;
+  bool? _lastReportedHasLiveDeals;
+
+  void _notifyLiveDeals(bool hasLiveDeals) {
+    if (_lastReportedHasLiveDeals == hasLiveDeals) return;
+    _lastReportedHasLiveDeals = hasLiveDeals;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.onHasLiveDealsChanged?.call(hasLiveDeals);
+      }
+    });
+  }
 
   double _rowHeight(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(1);
@@ -157,7 +173,10 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
   }
 
   Future<List<_FlashDish>> _load() async {
-    if (!AuthService().isLoggedIn) return const [];
+    if (!AuthService().isLoggedIn) {
+      _notifyLiveDeals(false);
+      return const [];
+    }
     try {
       final coords =
           await UserLocationRepository.instance.resolveActiveCoordinates();
@@ -180,8 +199,11 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
           },
         ),
       );
-      return _parse(response.data, coords.lat, coords.lon);
+      final dishes = _parse(response.data, coords.lat, coords.lon);
+      _notifyLiveDeals(dishes.isNotEmpty);
+      return dishes;
     } catch (error, stack) {
+      _notifyLiveDeals(false);
       if (kDebugMode) {
         debugPrint('FlashEventsSection: $error\n$stack');
       }
@@ -304,6 +326,7 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
   Widget build(BuildContext context) {
     if (!AuthService().isLoggedIn) {
       _skippedAsGuest = true;
+      _notifyLiveDeals(false);
       return const SizedBox.shrink();
     }
     if (_skippedAsGuest) {

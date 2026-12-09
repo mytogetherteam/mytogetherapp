@@ -1,13 +1,17 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
+import 'package:mytogetherapp/core/presentation/widgets/full_screen_image_viewer.dart';
+import 'package:mytogetherapp/core/presentation/widgets/gradient_text.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 
 import '../data/marketplace_post.dart';
 import '../data/marketplace_repository.dart';
 import 'marketplace_create_page.dart';
+import 'widgets/marketplace_avatar.dart';
 
 class MarketplaceDetailPage extends StatefulWidget {
   const MarketplaceDetailPage({super.key, required this.postId, this.initial});
@@ -205,12 +209,15 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
       if (comments != null) {
         _comments = comments;
       } else {
-        final name = AuthService().currentUser?.fullName.trim() ?? '';
+        final currentUser = AuthService().currentUser;
+        final name = currentUser?.fullName.trim() ?? '';
         _comments = [
           MarketplaceComment(
             id: 0,
             content: text,
+            authorId: currentUser?.id,
             authorName: name.isEmpty ? 'MyTogether' : name,
+            authorAvatarUrl: currentUser?.avatarUrl,
           ),
           ..._comments,
         ];
@@ -237,6 +244,9 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
   Widget build(BuildContext context) {
     final post = _post;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    final hasPhotos = post != null && post.photos.isNotEmpty;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -244,170 +254,267 @@ class _MarketplaceDetailPageState extends State<MarketplaceDetailPage> {
         Navigator.of(context).pop(_post);
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF7F4F6),
+        backgroundColor: Colors.white,
         resizeToAvoidBottomInset: false,
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          elevation: 0,
-          title: Text(
-            post?.authorName ?? context.tr('marketplace.title'),
-            style: AppFonts.poppins(fontWeight: FontWeight.w700, fontSize: 16),
-          ),
-          actions: [
-            if (_mine)
-              TextButton(
-                onPressed: _edit,
-                child: Text(
-                  context.tr('marketplace.edit'),
-                  style: AppFonts.poppins(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        body: post == null
-            ? Center(
-                child: _loading
-                    ? const CircularProgressIndicator(color: AppColors.primary)
-                    : TextButton(
-                        onPressed: () {
-                          setState(() => _loading = true);
-                          _load();
-                        },
-                        child: Text(context.tr('common.retry')),
+        body: Stack(
+          children: [
+            post == null
+                ? Center(
+                    child: _loading
+                        ? const CircularProgressIndicator(
+                            color: AppColors.primary,
+                          )
+                        : TextButton(
+                            onPressed: () {
+                              setState(() => _loading = true);
+                              _load();
+                            },
+                            child: Text(context.tr('common.retry')),
+                          ),
+                  )
+                : Column(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          color: Colors.white,
+                          child: ListView(
+                            controller: _scroll,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: EdgeInsets.only(
+                              top: hasPhotos ? 0 : topPadding + 56,
+                            ),
+                            children: [
+                              _Gallery(
+                                post: post,
+                                controller: _gallery,
+                                index: _photoIndex,
+                                topInset: topPadding,
+                                onChanged: (index) =>
+                                    setState(() => _photoIndex = index),
+                              ),
+                              _ProductInfoSection(post: post),
+                              Container(
+                                height: 8,
+                                color: const Color(0xFFF5F6FA),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  18,
+                                  16,
+                                  10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      context.tr('marketplace.comments'),
+                                      style: AppFonts.poppins(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15.5,
+                                        color: const Color(0xFF111827),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${post.commentCount}',
+                                      style: AppFonts.poppins(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13.5,
+                                        color: const Color(0xFF6B7280),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (_loading && _comments.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Center(
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                )
+                              else if (_commentsFailed && _comments.isEmpty)
+                                Center(
+                                  child: TextButton(
+                                    onPressed: _load,
+                                    child: Text(context.tr('common.retry')),
+                                  ),
+                                )
+                              else if (_comments.isEmpty)
+                                InkWell(
+                                  onTap: _commentFocus.requestFocus,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      16,
+                                      16,
+                                      28,
+                                    ),
+                                    child: Text(
+                                      context.tr('marketplace.no_comments'),
+                                      style: AppFonts.poppins(
+                                        color: const Color(0xFF9CA3AF),
+                                        height: 1.45,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                for (var i = 0; i < _comments.length; i++) ...[
+                                  Padding(
+                                    key: i == 0 ? _commentsAnchor : null,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    child: _CommentRow(comment: _comments[i]),
+                                  ),
+                                  if (i < _comments.length - 1)
+                                    const Padding(
+                                      padding: EdgeInsets.only(
+                                        left: 58,
+                                        right: 16,
+                                      ),
+                                      child: Divider(
+                                        height: 1,
+                                        color: Color(0xFFF3F4F6),
+                                      ),
+                                    ),
+                                ],
+                              const SizedBox(height: 20),
+                            ],
+                          ),
+                        ),
                       ),
-              )
-            : Column(
+                      Padding(
+                        padding: EdgeInsets.only(bottom: keyboard),
+                        child: _Composer(
+                          controller: _comment,
+                          focusNode: _commentFocus,
+                          sending: _sending,
+                          includeSafeArea: keyboard == 0,
+                          hint: context.tr('marketplace.comment_hint'),
+                          onSend: _sendComment,
+                        ),
+                      ),
+                    ],
+                  ),
+            Positioned(
+              top: topPadding + 8,
+              left: 12,
+              right: 12,
+              child: Row(
                 children: [
-                  Expanded(
-                    child: ListView(
-                      controller: _scroll,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.only(bottom: 20),
-                      children: [
-                        _Gallery(
-                          post: post,
-                          controller: _gallery,
-                          index: _photoIndex,
-                          onChanged: (index) =>
-                              setState(() => _photoIndex = index),
+                  GestureDetector(
+                    onTap: () => Navigator.of(context).pop(_post),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: hasPhotos
+                            ? Colors.black.withValues(alpha: 0.36)
+                            : const Color(0xFFF3F4F6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.arrow_back_rounded,
+                        color: hasPhotos
+                            ? Colors.white
+                            : const Color(0xFF111827),
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_mine) ...[
+                    GestureDetector(
+                      onTap: _edit,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                          child: _SellerRow(name: post.authorName),
+                        decoration: BoxDecoration(
+                          color: hasPhotos
+                              ? Colors.black.withValues(alpha: 0.36)
+                              : AppColors.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                          child: Text(
-                            post.description,
-                            style: AppFonts.poppins(
-                              fontSize: 16,
-                              height: 1.5,
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF1F2937),
+                        child: Text(
+                          context.tr('marketplace.edit'),
+                          style: AppFonts.poppins(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: hasPhotos ? Colors.white : AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (post != null)
+                    GestureDetector(
+                      onTap: _like,
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        height: 40,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: post.likeCount > 0 ? 12 : 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hasPhotos
+                              ? Colors.white.withValues(alpha: 0.92)
+                              : const Color(0xFFF3F4F6),
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: hasPhotos
+                              ? [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.14),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              post.likedByMe
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 19,
+                              color: post.likedByMe
+                                  ? AppColors.primary
+                                  : const Color(0xFF374151),
                             ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                          child: Row(
-                            children: [
-                              _ActionPill(
-                                icon: post.likedByMe
-                                    ? Icons.favorite_rounded
-                                    : Icons.favorite_border_rounded,
-                                label: '${post.likeCount}',
-                                selected: post.likedByMe,
-                                onTap: _like,
-                              ),
-                              const SizedBox(width: 10),
-                              _ActionPill(
-                                icon: Icons.chat_bubble_outline_rounded,
-                                label: '${post.commentCount}',
-                                onTap: _commentFocus.requestFocus,
-                              ),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 22, 16, 10),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.forum_outlined,
-                                size: 18,
-                                color: AppColors.primary,
-                              ),
-                              const SizedBox(width: 8),
+                            if (post.likeCount > 0) ...[
+                              const SizedBox(width: 5),
                               Text(
-                                context.tr('marketplace.comments'),
+                                '${post.likeCount}',
                                 style: AppFonts.poppins(
+                                  fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 16,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '${post.commentCount}',
-                                style: AppFonts.poppins(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
-                                  color: Colors.grey.shade600,
+                                  color: post.likedByMe
+                                      ? AppColors.primary
+                                      : const Color(0xFF374151),
+                                  height: 1.0,
                                 ),
                               ),
                             ],
-                          ),
+                          ],
                         ),
-                        if (_loading && _comments.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          )
-                        else if (_commentsFailed && _comments.isEmpty)
-                          Center(
-                            child: TextButton(
-                              onPressed: _load,
-                              child: Text(context.tr('common.retry')),
-                            ),
-                          )
-                        else if (_comments.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: _EmptyComments(
-                              text: context.tr('marketplace.no_comments'),
-                            ),
-                          )
-                        else
-                          for (var i = 0; i < _comments.length; i++)
-                            Padding(
-                              key: i == 0 ? _commentsAnchor : null,
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                              child: _CommentCard(comment: _comments[i]),
-                            ),
-                      ],
+                      ),
                     ),
-                  ),
-                  Padding(
-                    padding: EdgeInsets.only(bottom: keyboard),
-                    child: _Composer(
-                      controller: _comment,
-                      focusNode: _commentFocus,
-                      sending: _sending,
-                      includeSafeArea: keyboard == 0,
-                      hint: context.tr('marketplace.comment_hint'),
-                      onSend: _sendComment,
-                    ),
-                  ),
                 ],
               ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -418,140 +525,159 @@ class _Gallery extends StatelessWidget {
     required this.post,
     required this.controller,
     required this.index,
+    required this.topInset,
     required this.onChanged,
   });
 
   final MarketplacePost post;
   final PageController controller;
   final int index;
+  final double topInset;
   final ValueChanged<int> onChanged;
+
+  void _openViewer(BuildContext context, int initialIndex) {
+    if (post.photos.isEmpty) return;
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        barrierColor: Colors.black,
+        barrierDismissible: true,
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            FullScreenImageViewer(
+              imageUrls: post.photos,
+              initialIndex: initialIndex,
+              heroTagPrefix: 'marketplace_${post.id}_',
+            ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (post.photos.isEmpty) return const SizedBox(height: 12);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Column(
+    if (post.photos.isEmpty) return const SizedBox.shrink();
+    final height = 380.0 + topInset;
+
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: SizedBox(
-              height: 340,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ColoredBox(
-                    color: const Color(0xFFFFF1F4),
-                    child: PageView.builder(
-                      controller: controller,
-                      itemCount: post.photos.length,
-                      onPageChanged: onChanged,
-                      itemBuilder: (context, photoIndex) {
-                        return CachedNetworkImage(
-                          imageUrl: post.photos[photoIndex],
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          height: 340,
-                        );
-                      },
+          ColoredBox(
+            color: const Color(0xFFF3F4F6),
+            child: PageView.builder(
+              controller: controller,
+              itemCount: post.photos.length,
+              onPageChanged: onChanged,
+              itemBuilder: (context, photoIndex) {
+                final url = post.photos[photoIndex];
+                return GestureDetector(
+                  onTap: () => _openViewer(context, photoIndex),
+                  child: Hero(
+                    tag: 'marketplace_${post.id}_$photoIndex',
+                    child: CachedNetworkImage(
+                      imageUrl: url,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: height,
                     ),
                   ),
-                  if (post.priceLabel != null)
-                    Positioned(
-                      left: 12,
-                      bottom: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: AppColors.primaryGradient,
-                          borderRadius: BorderRadius.circular(14),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primary.withValues(alpha: 0.28),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          post.priceLabel!,
-                          style: AppFonts.poppins(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                            height: 1.1,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (post.photos.length > 1)
-                    Positioned(
-                      right: 12,
-                      bottom: 14,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${index + 1}/${post.photos.length}',
-                          style: AppFonts.poppins(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+                );
+              },
+            ),
+          ),
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x42000000),
+                    Color(0x00000000),
+                    Color(0x00000000),
+                  ],
+                  stops: [0.0, 0.24, 1.0],
+                ),
               ),
             ),
           ),
           if (post.photos.length > 1) ...[
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 58,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: post.photos.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, photoIndex) {
-                  final selected = photoIndex == index;
-                  return GestureDetector(
-                    onTap: () {
-                      controller.animateToPage(
-                        photoIndex,
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOut,
-                      );
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 58,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: selected
-                              ? AppColors.primary
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: CachedNetworkImage(
-                        imageUrl: post.photos[photoIndex],
-                        fit: BoxFit.cover,
-                      ),
+            const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x00000000),
+                      Color(0x00000000),
+                      Color(0x40000000),
+                    ],
+                    stops: [0.0, 0.72, 1.0],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 14,
+              bottom: 12,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.56),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${index + 1}/${post.photos.length}',
+                  style: AppFonts.poppins(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 12,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
                     ),
-                  );
-                },
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.42),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < post.photos.length; i++)
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            width: i == index ? 16 : 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(
+                                alpha: i == index ? 1.0 : 0.48,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -561,149 +687,88 @@ class _Gallery extends StatelessWidget {
   }
 }
 
-class _SellerRow extends StatelessWidget {
-  const _SellerRow({required this.name});
+class _ProductInfoSection extends StatelessWidget {
+  const _ProductInfoSection({required this.post});
 
-  final String name;
-
-  @override
-  Widget build(BuildContext context) {
-    final trimmed = name.trim();
-    final initial = trimmed.isEmpty
-        ? 'M'
-        : trimmed.substring(0, 1).toUpperCase();
-    return Row(
-      children: [
-        Container(
-          width: 40,
-          height: 40,
-          alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: AppColors.primaryGradient,
-          ),
-          child: Text(
-            initial,
-            style: AppFonts.poppins(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: 16,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppFonts.poppins(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
-              ),
-              Text(
-                context.tr('marketplace.seller'),
-                style: AppFonts.poppins(
-                  fontSize: 12,
-                  color: Colors.grey.shade600,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ActionPill extends StatelessWidget {
-  const _ActionPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.selected = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool selected;
+  final MarketplacePost post;
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.primary : const Color(0xFF374151);
-    return Material(
-      color: selected ? AppColors.primary.withValues(alpha: 0.1) : Colors.white,
-      borderRadius: BorderRadius.circular(24),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: selected
-                  ? AppColors.primary.withValues(alpha: 0.35)
-                  : const Color(0xFFE7E5E4),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: color),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: AppFonts.poppins(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyComments extends StatelessWidget {
-  const _EmptyComments({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.12)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Icons.chat_bubble_outline_rounded,
-            color: AppColors.primary.withValues(alpha: 0.7),
-            size: 28,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              MarketplaceAvatar(
+                name: post.authorName,
+                avatarUrl: post.authorAvatarUrl,
+                userId: post.authorId,
+                size: 40,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      post.authorName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppFonts.poppins(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                        color: const Color(0xFF111827),
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      context.relativeTime(post.createdAt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppFonts.poppins(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFF9CA3AF),
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (post.priceLabel != null)
+                GradientText(
+                  post.priceLabel!,
+                  style: AppFonts.poppins(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    height: 1.15,
+                  ),
+                )
+              else
+                GradientText(
+                  context.tr('marketplace.asking_price'),
+                  style: AppFonts.poppins(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    height: 1.15,
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           Text(
-            text,
-            textAlign: TextAlign.center,
-            style: AppFonts.poppins(
-              color: Colors.grey.shade600,
-              height: 1.4,
+            post.description,
+            style: GoogleFonts.notoSansMyanmar(
               fontSize: 13,
+              height: 1.5,
+              color: Colors.black87,
+              fontWeight: FontWeight.w400,
             ),
           ),
         ],
@@ -712,67 +777,45 @@ class _EmptyComments extends StatelessWidget {
   }
 }
 
-class _CommentCard extends StatelessWidget {
-  const _CommentCard({required this.comment});
+class _CommentRow extends StatelessWidget {
+  const _CommentRow({required this.comment});
 
   final MarketplaceComment comment;
 
   @override
   Widget build(BuildContext context) {
-    final trimmed = comment.authorName.trim();
-    final initial = trimmed.isEmpty
-        ? 'M'
-        : trimmed.substring(0, 1).toUpperCase();
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleAvatar(
-          radius: 16,
-          backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-          child: Text(
-            initial,
-            style: AppFonts.poppins(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primary,
-            ),
-          ),
+        MarketplaceAvatar(
+          name: comment.authorName,
+          avatarUrl: comment.authorAvatarUrl,
+          userId: comment.authorId,
+          size: 32,
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: const BorderRadius.only(
-                topRight: Radius.circular(16),
-                bottomLeft: Radius.circular(16),
-                bottomRight: Radius.circular(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                comment.authorName,
+                style: AppFonts.poppins(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  color: const Color(0xFF111827),
+                ),
               ),
-              border: Border.all(color: const Color(0xFFF1E4E8)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  comment.authorName,
-                  style: AppFonts.poppins(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: AppColors.primary,
-                  ),
+              const SizedBox(height: 2),
+              Text(
+                comment.content,
+                style: AppFonts.poppins(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: const Color(0xFF374151),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  comment.content,
-                  style: AppFonts.poppins(
-                    fontSize: 14,
-                    height: 1.4,
-                    color: const Color(0xFF1F2937),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],
@@ -799,10 +842,11 @@ class _Composer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      elevation: 12,
-      shadowColor: Colors.black26,
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFEAECEF))),
+      ),
       child: SafeArea(
         top: false,
         bottom: includeSafeArea,
@@ -827,32 +871,33 @@ class _Composer extends StatelessWidget {
                       }) => null,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => onSend(),
-                  style: AppFonts.poppins(fontSize: 14),
+                  style: AppFonts.poppins(
+                    fontSize: 13.5,
+                    color: const Color(0xFF111827),
+                  ),
                   decoration: InputDecoration(
                     hintText: hint,
                     hintStyle: AppFonts.poppins(
-                      color: Colors.grey.shade500,
-                      fontSize: 14,
+                      color: const Color(0xFF9CA3AF),
+                      fontSize: 13,
                     ),
                     filled: true,
-                    fillColor: const Color(0xFFFFF6F8),
+                    fillColor: const Color(0xFFF5F6FA),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 12,
                     ),
                     border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(24),
                       borderSide: BorderSide.none,
                     ),
                     enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      borderSide: BorderSide(
-                        color: AppColors.primary.withValues(alpha: 0.12),
-                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
                     ),
                     focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(24),
                       borderSide: const BorderSide(
                         color: AppColors.primary,
                         width: 1.4,
@@ -862,27 +907,23 @@ class _Composer extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Material(
-                color: Colors.transparent,
-                child: Ink(
-                  width: 44,
-                  height: 44,
+              GestureDetector(
+                onTap: sending ? null : onSend,
+                child: Container(
+                  width: 42,
+                  height: 42,
                   decoration: BoxDecoration(
                     gradient: sending
                         ? AppColors.primaryGradientDisabled
                         : AppColors.primaryGradient,
                     shape: BoxShape.circle,
                   ),
-                  child: InkWell(
-                    onTap: sending ? null : onSend,
-                    customBorder: const CircleBorder(),
-                    child: Icon(
-                      sending
-                          ? Icons.hourglass_top_rounded
-                          : Icons.send_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
+                  child: Icon(
+                    sending
+                        ? Icons.hourglass_top_rounded
+                        : Icons.send_rounded,
+                    color: Colors.white,
+                    size: 19,
                   ),
                 ),
               ),

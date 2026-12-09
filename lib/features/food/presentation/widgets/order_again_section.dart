@@ -63,7 +63,7 @@ class _OrderAgainSectionState extends State<OrderAgainSection>
         if (shops.isEmpty) return const SizedBox.shrink();
 
         return Padding(
-          padding: const EdgeInsets.only(bottom: 26),
+          padding: const EdgeInsets.only(bottom: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -96,7 +96,7 @@ class _OrderAgainSectionState extends State<OrderAgainSection>
               ),
               const SizedBox(height: 12),
               SizedBox(
-                height: 272,
+                height: 228,
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 16),

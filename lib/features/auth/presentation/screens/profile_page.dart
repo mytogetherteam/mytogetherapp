@@ -230,19 +230,26 @@ class _ProfilePageState extends State<ProfilePage> {
                 children: [
                   Row(
                     children: [
-                      if (Navigator.of(context).canPop()) ...[
+                      if (context.findAncestorWidgetOfExactType<MainNavigationScreen>() ==
+                              null &&
+                          Navigator.of(context).canPop()) ...[
                         GestureDetector(
-                          onTap: () => Navigator.of(context).pop(),
+                          onTap: () => Navigator.of(context).maybePop(),
                           behavior: HitTestBehavior.opaque,
-                          child: const Padding(
-                            padding: EdgeInsets.only(right: 8),
-                            child: Icon(
-                              PhosphorIcons.caretLeft,
-                              size: 24,
-                              color: Colors.black,
+                          child: const SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Icon(
+                                PhosphorIcons.caretLeft,
+                                size: 24,
+                                color: Colors.black,
+                              ),
                             ),
                           ),
                         ),
+                        const SizedBox(width: 4),
                       ] else ...[
                         Image.asset(
                           'assets/images/app_icon_small.png',

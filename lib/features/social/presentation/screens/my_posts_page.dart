@@ -1,9 +1,12 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:mytogetherapp/core/auth/guest_auth_guard.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
+import 'package:mytogetherapp/core/presentation/widgets/gradient_text.dart';
+import 'package:mytogetherapp/core/presentation/widgets/primary_gradient_button.dart';
 import 'package:mytogetherapp/core/theme/app_colors.dart';
 import 'package:mytogetherapp/core/utils/haptic_splash_factory.dart';
 
@@ -138,40 +141,66 @@ class _MyPostsPageState extends State<MyPostsPage> {
         Navigator.of(context).pop(_changed);
       },
       child: Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: const Color(0xFF121212),
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
+        backgroundColor: const Color(0xFF121212),
+        foregroundColor: Colors.white,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         title: Text(
           context.tr('social.my_posts'),
-          style: AppFonts.poppins(fontWeight: FontWeight.w700),
+          style: AppFonts.poppins(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         actions: [
           TextButton(
             onPressed: _openCreate,
-            child: Text(
+            child: GradientText(
               context.tr('social.new_post'),
               style: AppFonts.poppins(
                 fontWeight: FontWeight.w700,
-                color: AppColors.primary,
+                color: Colors.white,
               ),
             ),
           ),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(
+            height: 1,
+            color: Colors.white.withValues(alpha: 0.08),
+          ),
+        ),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
+            )
           : _error != null && _posts.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(_error!, style: AppFonts.poppins()),
+                      Text(
+                        _error!,
+                        style: AppFonts.poppins(color: Colors.white70),
+                      ),
                       const SizedBox(height: 12),
-                      TextButton(
+                      PrimaryGradientButton(
+                        width: 156,
+                        height: 42,
+                        borderRadius: BorderRadius.circular(21),
                         onPressed: () => _load(reset: true),
-                        child: Text(context.tr('social.retry')),
+                        child: Text(
+                          context.tr('social.retry'),
+                          style: AppFonts.poppins(
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -183,9 +212,32 @@ class _MyPostsPageState extends State<MyPostsPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            Container(
+                              width: 72,
+                              height: 72,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1E1E24),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: ShaderMask(
+                                blendMode: BlendMode.srcIn,
+                                shaderCallback: (bounds) =>
+                                    AppColors.primaryGradient.createShader(bounds),
+                                child: const Icon(
+                                  PhosphorIcons.images,
+                                  color: Colors.white,
+                                  size: 32,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             Text(
                               context.tr('social.my_posts_empty'),
                               style: AppFonts.poppins(
+                                color: Colors.white,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 16,
                               ),
@@ -194,18 +246,30 @@ class _MyPostsPageState extends State<MyPostsPage> {
                             Text(
                               context.tr('social.my_posts_empty_sub'),
                               textAlign: TextAlign.center,
-                              style: AppFonts.poppins(color: Colors.grey[700]),
+                              style: AppFonts.poppins(color: Colors.white60),
                             ),
-                            const SizedBox(height: 16),
-                            FilledButton(
+                            const SizedBox(height: 18),
+                            PrimaryGradientButton(
+                              width: 168,
+                              height: 44,
+                              borderRadius: BorderRadius.circular(22),
                               onPressed: _openCreate,
-                              child: Text(context.tr('social.new_post')),
+                              child: Text(
+                                context.tr('social.new_post'),
+                                style: AppFonts.poppins(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
                     )
                   : RefreshIndicator(
+                      color: AppColors.primary,
+                      backgroundColor: const Color(0xFF222228),
                       onRefresh: () => _load(reset: true),
                       child: GridView.builder(
                         controller: _scroll,
@@ -237,14 +301,14 @@ class _MyPostsPageState extends State<MyPostsPage> {
           children: [
             if (media == null)
               ColoredBox(
-                color: AppColors.primary.withValues(alpha: 0.18),
+                color: const Color(0xFF1E1E24),
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(8, post.isActive ? 8 : 22, 8, 8),
                   child: Center(
                     child: post.caption.isEmpty
-                        ? const Icon(
+                        ? Icon(
                             PhosphorIcons.textT,
-                            color: AppColors.primary,
+                            color: Colors.white.withValues(alpha: 0.7),
                             size: 22,
                           )
                         : Text(
@@ -253,7 +317,7 @@ class _MyPostsPageState extends State<MyPostsPage> {
                             maxLines: 5,
                             overflow: TextOverflow.ellipsis,
                             style: AppFonts.poppins(
-                              color: AppColors.primary,
+                              color: Colors.white.withValues(alpha: 0.92),
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                               height: 1.25,
@@ -265,7 +329,7 @@ class _MyPostsPageState extends State<MyPostsPage> {
             else if (media.isVideo &&
                 (media.thumbnailUrl == null || media.thumbnailUrl!.isEmpty))
               const ColoredBox(
-                color: Colors.black87,
+                color: Color(0xFF1E1E24),
                 child: Icon(PhosphorIconsFill.play, color: Colors.white),
               )
             else
@@ -273,7 +337,7 @@ class _MyPostsPageState extends State<MyPostsPage> {
                 imageUrl: media.isVideo ? media.previewUrl : media.url,
                 fit: BoxFit.cover,
                 errorWidget: (_, _, _) => const ColoredBox(
-                  color: Colors.black87,
+                  color: Color(0xFF1E1E24),
                   child: Icon(PhosphorIconsFill.play, color: Colors.white),
                 ),
               ),

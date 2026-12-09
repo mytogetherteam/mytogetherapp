@@ -6,6 +6,7 @@ class HomeBadgePrefs {
   static const String keyVisitedOtherServices = 'has_visited_other_services_badge';
   static const String keyVisitedCurrency = 'has_visited_currency_badge';
   static const String keyVisitedVisa = 'has_visited_visa_badge';
+  static const String keyVisitedMarketplace = 'has_visited_marketplace_badge';
   static const String _keyHasSeenOnboarding = 'has_seen_onboarding';
 
   /// Called when a user completes onboarding or registers, marking them as a first-time user
@@ -81,5 +82,15 @@ class HomeBadgePrefs {
   static Future<void> markVisitedVisa() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(keyVisitedVisa, true);
+  }
+
+  static Future<bool> hasVisitedMarketplace() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(keyVisitedMarketplace) ?? false;
+  }
+
+  static Future<void> markVisitedMarketplace() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(keyVisitedMarketplace, true);
   }
 }

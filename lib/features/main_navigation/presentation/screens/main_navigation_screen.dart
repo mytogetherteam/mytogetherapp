@@ -302,7 +302,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     _builtTabs.add(_currentIndex);
     final isSocial = _currentIndex == 2;
-    return Scaffold(
+    return PopScope(
+      canPop: _currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_currentIndex != 0) {
+          setState(() {
+            _currentIndex = 0;
+            NavigationController.instance.currentIndex.value = 0;
+          });
+        }
+      },
+      child: Scaffold(
       extendBody: isSocial,
       body: Stack(
         children: [
@@ -335,6 +346,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           _buildBottomNavigationBar(context),
         ],
       ),
+    ),
     );
   }
 

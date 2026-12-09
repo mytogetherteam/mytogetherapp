@@ -8,10 +8,15 @@ import '../../../../core/auth/auth_service.dart';
 import '../../../../core/auth/guest_auth_guard.dart';
 import '../../../../core/localization/app_translations.dart';
 import '../../../../core/presentation/widgets/app_dialog.dart';
+import '../../../../core/presentation/widgets/menu_image_placeholder.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../cart/data/cart_manager.dart';
 import '../../../cart/data/coupon_service.dart';
+import '../../../cart/data/models/cart_dto.dart';
+import '../../../cart/presentation/screens/cart_page.dart';
 import '../../../coupons/presentation/screens/saved_coupons_page.dart';
 import '../../../home/presentation/screens/restaurant_detail_page.dart';
+import '../../../home/presentation/widgets/menu_item_discount_badge.dart';
 import 'coupon_display.dart';
 import 'redeem_qr_sheet.dart';
 
@@ -90,9 +95,22 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
   CouponModel get coupon => widget.coupon;
 
   Future<CouponShopMedia?>? _shopMediaFuture;
+  CouponShopMedia? _resolvedShopMedia;
   late final AnimationController _ambientController;
   Timer? _countdownTimer;
   Duration? _remaining;
+  final Map<int, int> _selectedQuantities = {};
+  bool _addingToCart = false;
+
+  /// Only discount coupons (not free/BOGO gift coupons) with eligible menus
+  /// support direct menu selection and Add-to-Cart from this modal.
+  bool get _isSelectableDiscountCoupon =>
+      !coupon.isFreeItem &&
+      coupon.buyItems.isNotEmpty &&
+      coupon.resolvedShopId != null;
+
+  int get _selectedTotalCount =>
+      _selectedQuantities.values.fold<int>(0, (sum, q) => sum + q);
 
   @override
   void initState() {
@@ -102,14 +120,59 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
       duration: const Duration(milliseconds: 3400),
     )..repeat();
     _bindShopMedia();
+    _initSelection();
     _initCountdown();
+  }
+
+  void _initSelection() {
+    _selectedQuantities.clear();
+    if (_isSelectableDiscountCoupon) {
+      for (final item in coupon.buyItems) {
+        if (item.menuItemId > 0) {
+          _selectedQuantities[item.menuItemId] =
+              item.quantity > 0 ? item.quantity : 1;
+        }
+      }
+    }
+  }
+
+  void _toggleMenuItem(CouponItem item) {
+    if (!_isSelectableDiscountCoupon || item.menuItemId <= 0) return;
+    setState(() {
+      final current = _selectedQuantities[item.menuItemId] ?? 0;
+      if (current > 0) {
+        _selectedQuantities.remove(item.menuItemId);
+      } else {
+        _selectedQuantities[item.menuItemId] =
+            item.quantity > 0 ? item.quantity : 1;
+      }
+    });
+  }
+
+  void _changeMenuQty(CouponItem item, int delta) {
+    if (!_isSelectableDiscountCoupon || item.menuItemId <= 0) return;
+    setState(() {
+      final next = (_selectedQuantities[item.menuItemId] ?? 0) + delta;
+      if (next <= 0) {
+        _selectedQuantities.remove(item.menuItemId);
+      } else {
+        _selectedQuantities[item.menuItemId] = next.clamp(1, 99);
+      }
+    });
   }
 
   void _bindShopMedia() {
     final shopId = coupon.resolvedShopId;
-    _shopMediaFuture = shopId != null
-        ? CouponService.instance.fetchShopMedia(shopId)
-        : null;
+    _resolvedShopMedia = null;
+    if (shopId == null) {
+      _shopMediaFuture = null;
+      return;
+    }
+    final future = CouponService.instance.fetchShopMedia(shopId);
+    _shopMediaFuture = future;
+    future.then((media) {
+      if (mounted) _resolvedShopMedia = media;
+    });
   }
 
   void _initCountdown() {
@@ -145,6 +208,7 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.coupon.id != widget.coupon.id) {
       _bindShopMedia();
+      _initSelection();
       _initCountdown();
     }
   }
@@ -178,6 +242,83 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
       });
     }
     return context.trArgs('coupon.time_ms', {'m': m, 's': s});
+  }
+
+  Future<void> _onAddToCart(BuildContext context) async {
+    if (_addingToCart) return;
+    final shopId = coupon.resolvedShopId;
+    if (shopId == null) return;
+
+    final chosen = <(CouponItem, int)>[];
+    for (final item in coupon.buyItems) {
+      final qty = _selectedQuantities[item.menuItemId] ?? 0;
+      if (item.menuItemId > 0 && qty > 0) {
+        chosen.add((item, qty));
+      }
+    }
+    if (chosen.isEmpty) {
+      AppDialog.showToast(
+        context,
+        context.tr('coupon.sheet_select_menu_hint'),
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() => _addingToCart = true);
+    final shop = coupon.shop;
+    final displayShop = _shopName(context);
+    var totalAdded = 0;
+
+    try {
+      for (final (item, qty) in chosen) {
+        final dto = await CartManager.instance.addMenuItem(
+          request: AddToCartRequest(
+            menuItemId: item.menuItemId,
+            quantity: qty,
+            shopId: shopId,
+          ),
+          unitPrice: item.price ?? 0,
+          itemNameEn: item.name,
+          shopNameEn: (shop?.nameEn.isNotEmpty ?? false)
+              ? shop!.nameEn
+              : displayShop,
+          shopNameMm: shop?.nameMm,
+          shopNameTh: shop?.nameTh,
+          imageUrl: CouponService.resolveImageUrl(item.imageUrl),
+          isVerified: _resolvedShopMedia?.isVerified ?? false,
+        );
+        if (dto != null) {
+          CartManager.instance.updateCartFromDto(dto);
+        }
+        totalAdded += qty;
+      }
+
+      if (AuthService().isLoggedIn) {
+        unawaited(
+          CartManager.instance
+              .invalidateCache()
+              .then((_) => CartManager.instance.syncWithApi()),
+        );
+      }
+
+      if (!context.mounted) return;
+      final nav = Navigator.of(context);
+      AppDialog.showToast(
+        context,
+        context.trArgs('coupon.sheet_added_to_cart', {'count': '$totalAdded'}),
+      );
+      nav.pop();
+      nav.push(MaterialPageRoute(builder: (_) => const CartPage()));
+    } catch (_) {
+      if (!context.mounted) return;
+      setState(() => _addingToCart = false);
+      AppDialog.showToast(
+        context,
+        context.tr('food.add_to_basket_failed'),
+        isError: true,
+      );
+    }
   }
 
   void _onOrder(BuildContext context) {
@@ -310,53 +451,29 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
                   },
                 ),
 
-                // Description / BOGO note
+                // Description / BOGO note (clean normal text style)
                 if ((coupon.description ?? '').trim().isNotEmpty ||
                     coupon.isBogoAllItems) ...[
                   const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF8FA),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: AppColors.primary.withValues(alpha: 0.12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Text(
+                      (coupon.description ?? '').trim().isNotEmpty
+                          ? coupon.description!.trim()
+                          : context.tr('coupon.bogo_on_order'),
+                      style: AppFonts.poppins(
+                        fontSize: 13,
+                        height: 1.5,
+                        fontWeight: FontWeight.w400,
+                        color: const Color(0xFF3F3F46),
                       ),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 16,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            (coupon.description ?? '').trim().isNotEmpty
-                                ? coupon.description!.trim()
-                                : context.tr('coupon.bogo_on_order'),
-                            style: AppFonts.poppins(
-                              fontSize: 12.5,
-                              height: 1.45,
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF3F3F46),
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ],
 
-                // 2. ELIGIBLE DEAL / UNLOCK ITEMS (With discount & original price anchoring)
+                // 2. ELIGIBLE DEAL / UNLOCK ITEMS (Food page 2-column menu grid style)
                 if (coupon.buyItems.isNotEmpty) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   _ItemsBlock(
                     coupon: coupon,
                     title: coupon.isFreeItem
@@ -369,6 +486,10 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
                     badgeLabel: coupon.isFreeItem
                         ? null
                         : couponDiscountLabel(context, coupon),
+                    selectable: _isSelectableDiscountCoupon,
+                    selectedQuantities: _selectedQuantities,
+                    onToggleItem: _toggleMenuItem,
+                    onChangeQty: _changeMenuQty,
                   ),
                 ],
 
@@ -426,13 +547,25 @@ class _CouponDetailsViewState extends State<CouponDetailsView>
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PrimarySheenActionButton(
-              enabled: coupon.resolvedShopId != null,
-              onPressed: () => _onOrder(context),
-              icon: Icons.shopping_bag_rounded,
-              label: context.tr('coupon.sheet_order_online'),
-              animation: _ambientController,
-            ),
+            if (_isSelectableDiscountCoupon)
+              _PrimarySheenActionButton(
+                enabled: !_addingToCart && _selectedTotalCount > 0,
+                isLoading: _addingToCart,
+                onPressed: () => _onAddToCart(context),
+                icon: Icons.add_shopping_cart_rounded,
+                label: _selectedTotalCount > 0
+                    ? '${context.tr('coupon.sheet_add_to_cart')} ($_selectedTotalCount)'
+                    : context.tr('coupon.sheet_add_to_cart'),
+                animation: _ambientController,
+              )
+            else
+              _PrimarySheenActionButton(
+                enabled: coupon.resolvedShopId != null,
+                onPressed: () => _onOrder(context),
+                icon: Icons.shopping_bag_rounded,
+                label: context.tr('coupon.sheet_order_online'),
+                animation: _ambientController,
+              ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () => _onUseNow(context),
@@ -726,8 +859,8 @@ class _SheetHeroRewardCard extends StatelessWidget {
   }
 }
 
-/// Visual deal menu cards with original vs. discounted price anchoring and
-/// bundle savings summary.
+/// Food-page 2-column menu grid for coupon items with optional menu selection
+/// and live savings recalculation for discount coupons.
 class _ItemsBlock extends StatelessWidget {
   final CouponModel coupon;
   final String title;
@@ -735,6 +868,10 @@ class _ItemsBlock extends StatelessWidget {
   final List<CouponItem> items;
   final bool highlight;
   final String? badgeLabel;
+  final bool selectable;
+  final Map<int, int> selectedQuantities;
+  final ValueChanged<CouponItem>? onToggleItem;
+  final void Function(CouponItem item, int delta)? onChangeQty;
 
   const _ItemsBlock({
     required this.coupon,
@@ -743,6 +880,10 @@ class _ItemsBlock extends StatelessWidget {
     required this.items,
     this.highlight = false,
     this.badgeLabel,
+    this.selectable = false,
+    this.selectedQuantities = const {},
+    this.onToggleItem,
+    this.onChangeQty,
   });
 
   String _formatBaht(double amount) {
@@ -777,7 +918,10 @@ class _ItemsBlock extends StatelessWidget {
     double originalTotal = 0;
     if (hasPricedItems) {
       for (final i in items) {
-        originalTotal += (i.price ?? 0) * i.quantity;
+        final qty = selectable
+            ? (selectedQuantities[i.menuItemId] ?? 0)
+            : i.quantity;
+        originalTotal += (i.price ?? 0) * qty;
       }
     }
 
@@ -800,174 +944,218 @@ class _ItemsBlock extends StatelessWidget {
       }
     }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: highlight
-              ? const [Color(0xFFFFF5F8), Color(0xFFFFF2EC)]
-              : const [Color(0xFFFFFCFD), Color(0xFFFFF6F9)],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppColors.primary.withValues(alpha: highlight ? 0.24 : 0.15),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header Row: Icon + Desire-oriented Title + Discount Pill
-          Row(
-            children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Header Row: Icon + Section Title + Discount Pill
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                gradient: AppColors.primaryGradient,
+                borderRadius: BorderRadius.circular(9),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.22),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Icon(icon, size: 14, color: Colors.white),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                title,
+                style: AppFonts.poppins(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF18181B),
+                  height: 1.25,
+                ),
+              ),
+            ),
+            if (badgeLabel != null && badgeLabel!.isNotEmpty) ...[
+              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 3.5,
+                ),
                 decoration: BoxDecoration(
-                  gradient: AppColors.primaryGradient,
-                  borderRadius: BorderRadius.circular(9),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.22),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+                  color: AppColors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(20),
                 ),
-                child: Icon(icon, size: 14, color: Colors.white),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
                 child: Text(
-                  title,
+                  badgeLabel!,
                   style: AppFonts.poppins(
-                    fontSize: 13.5,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF18181B),
-                    height: 1.25,
+                    color: AppColors.primary,
+                    height: 1.15,
                   ),
                 ),
               ),
-              if (badgeLabel != null && badgeLabel!.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 3.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    badgeLabel!,
-                    style: AppFonts.poppins(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                      height: 1.15,
-                    ),
-                  ),
-                ),
-              ],
             ],
-          ),
-          const SizedBox(height: 12),
+          ],
+        ),
+        const SizedBox(height: 12),
 
-          // Menu item cards
-          ...items.asMap().entries.map((entry) {
-            final idx = entry.key;
-            final item = entry.value;
+        // 2-Column Food Page Menu List Style Grid
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          itemCount: items.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 14,
+            childAspectRatio: selectable ? 0.72 : 0.80,
+          ),
+          itemBuilder: (context, index) {
+            final item = items[index];
             final imageUrl = CouponService.resolveImageUrl(item.imageUrl);
             final hasImage = imageUrl != null && imageUrl.isNotEmpty;
             final origPrice = item.price;
             final hasPrice = origPrice != null && origPrice > 0;
             final discounted =
                 hasPrice ? _discountedUnitPrice(origPrice) : null;
+            final selectedQty =
+                selectable ? (selectedQuantities[item.menuItemId] ?? 0) : 0;
+            final isSelected = selectedQty > 0;
+            final discountTag = highlight
+                ? context.tr('coupon.free')
+                : (!coupon.isFreeItem && coupon.isPercentage && coupon.discountValue > 0
+                    ? '-${_formatNum(coupon.discountValue)}%'
+                    : null);
 
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: idx == items.length - 1 ? 0 : 9,
-              ),
-              child: Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: highlight
-                        ? AppColors.primary.withValues(alpha: 0.18)
-                        : const Color(0xFFF1E7EB),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    // Appetizing 48x48 food thumbnail
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(11),
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: hasImage
-                            ? CachedNetworkImage(
-                                imageUrl: imageUrl,
-                                memCacheWidth: 160,
-                                fit: BoxFit.cover,
-                                placeholder: (_, _) =>
-                                    _itemPlaceholder(highlight),
-                                errorWidget: (_, _, _) =>
-                                    _itemPlaceholder(highlight),
-                              )
-                            : _itemPlaceholder(highlight),
-                      ),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.name,
-                            style: AppFonts.poppins(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF18181B),
-                              height: 1.25,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (hasPrice) ...[
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                if (discounted != null) ...[
-                                  Text(
-                                    highlight
-                                        ? context.tr('coupon.free')
-                                        : _formatBaht(discounted),
-                                    style: AppFonts.poppins(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: highlight
-                                          ? const Color(0xFF059669)
-                                          : AppColors.primary,
-                                      height: 1.15,
-                                    ),
+            return GestureDetector(
+              onTap: selectable ? () => onToggleItem?.call(item) : null,
+              behavior: HitTestBehavior.opaque,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            border: selectable && isSelected
+                                ? Border.all(
+                                    color: AppColors.primary,
+                                    width: 2,
+                                  )
+                                : Border.all(
+                                    color: Colors.black.withValues(alpha: 0.06),
+                                    width: 0.8,
                                   ),
-                                  const SizedBox(width: 6),
-                                  Text(
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              selectable && isSelected ? 14 : 15,
+                            ),
+                            child: hasImage
+                                ? CachedNetworkImage(
+                                    imageUrl: imageUrl,
+                                    memCacheWidth: 400,
+                                    fit: BoxFit.cover,
+                                    placeholder: (_, _) => MenuImagePlaceholder(
+                                      title: item.name,
+                                    ),
+                                    errorWidget: (_, _, _) =>
+                                        MenuImagePlaceholder(title: item.name),
+                                  )
+                                : MenuImagePlaceholder(title: item.name),
+                          ),
+                        ),
+                        if (discountTag != null)
+                          Positioned(
+                            left: 8,
+                            top: 8,
+                            child: MenuItemDiscountBadge(label: discountTag),
+                          ),
+                        if (selectable)
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: isSelected
+                                    ? AppColors.primaryGradient
+                                    : null,
+                                color: isSelected
+                                    ? null
+                                    : Colors.black.withValues(alpha: 0.35),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: isSelected
+                                  ? const Icon(
+                                      Icons.check_rounded,
+                                      size: 15,
+                                      color: Colors.white,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 7, left: 2, right: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          item.name,
+                          style: AppFonts.poppins(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
+                            height: 1.2,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            if (hasPrice) ...[
+                              if (discounted != null) ...[
+                                Text(
+                                  highlight
+                                      ? context.tr('coupon.free')
+                                      : _formatBaht(discounted),
+                                  style: AppFonts.poppins(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: highlight
+                                        ? const Color(0xFF059669)
+                                        : AppColors.primary,
+                                    height: 1.15,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
                                     _formatBaht(origPrice),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: AppFonts.poppins(
-                                      fontSize: 11.5,
+                                      fontSize: 11,
                                       fontWeight: FontWeight.w500,
                                       color: const Color(0xFFA1A1AA),
                                       decoration: TextDecoration.lineThrough,
@@ -975,199 +1163,263 @@ class _ItemsBlock extends StatelessWidget {
                                       height: 1.15,
                                     ),
                                   ),
-                                  if (!highlight && coupon.isPercentage) ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5.5,
-                                        vertical: 1.5,
+                                ),
+                              ] else
+                                Text(
+                                  _formatBaht(origPrice),
+                                  style: AppFonts.poppins(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.black87,
+                                    height: 1.15,
+                                  ),
+                                ),
+                            ],
+                            if (!selectable) ...[
+                              const Spacer(),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: highlight
+                                      ? AppColors.primaryGradient
+                                      : null,
+                                  color: highlight
+                                      ? null
+                                      : AppColors.primary.withValues(
+                                          alpha: 0.09,
+                                        ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '×${item.quantity}',
+                                  style: AppFonts.poppins(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: highlight
+                                        ? Colors.white
+                                        : AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (selectable) ...[
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            height: 28,
+                            child: isSelected
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _QtyMiniButton(
+                                        icon: Icons.remove_rounded,
+                                        onTap: () =>
+                                            onChangeQty?.call(item, -1),
                                       ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFECFDF5),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        '-${_formatNum(coupon.discountValue)}%',
-                                        style: AppFonts.poppins(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF059669),
-                                          height: 1.1,
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        child: Text(
+                                          '$selectedQty',
+                                          style: AppFonts.poppins(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFF18181B),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ] else
-                                  Text(
-                                    _formatBaht(origPrice),
-                                    style: AppFonts.poppins(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF52525B),
-                                      height: 1.15,
+                                      _QtyMiniButton(
+                                        icon: Icons.add_rounded,
+                                        filled: true,
+                                        onTap: () => onChangeQty?.call(item, 1),
+                                      ),
+                                    ],
+                                  )
+                                : Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF4F4F5),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.add_rounded,
+                                            size: 14,
+                                            color: Color(0xFF52525B),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          Text(
+                                            context.tr(
+                                              'coupon.sheet_select_item',
+                                            ),
+                                            style: AppFonts.poppins(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: const Color(0xFF52525B),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                              ],
-                            ),
-                          ],
+                          ),
                         ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        gradient: highlight ? AppColors.primaryGradient : null,
-                        color: highlight
-                            ? null
-                            : AppColors.primary.withValues(alpha: 0.09),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        highlight
-                            ? '${context.tr('coupon.free')} ×${item.quantity}'
-                            : '×${item.quantity}',
-                        style: AppFonts.poppins(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: highlight ? Colors.white : AppColors.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-
-          // Bundle Price Anchoring Summary Bar (Original -> Discounted + Save ฿X)
-          if (finalTotal != null &&
-              savingsAmount != null &&
-              savingsAmount > 0) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.16),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.tr('coupon.sheet_bundle_total'),
-                          style: AppFonts.poppins(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF71717A),
-                            height: 1.2,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              finalTotal == 0
-                                  ? context.tr('coupon.free')
-                                  : _formatBaht(finalTotal),
-                              style: AppFonts.poppins(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.primary,
-                                height: 1.15,
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              _formatBaht(originalTotal),
-                              style: AppFonts.poppins(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: const Color(0xFFA1A1AA),
-                                decoration: TextDecoration.lineThrough,
-                                decorationColor: const Color(0xFFA1A1AA),
-                                height: 1.15,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.savings_rounded,
-                          size: 13,
-                          color: Color(0xFF059669),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          context.trArgs('coupon.sheet_save_amount', {
-                            'amount': _formatNum(savingsAmount),
-                          }),
-                          style: AppFonts.poppins(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF059669),
-                            height: 1.15,
-                          ),
-                        ),
                       ],
                     ),
                   ),
                 ],
               ),
+            );
+          },
+        ),
+
+        // Bundle Price Anchoring Summary Bar (Live based on selected items)
+        if (finalTotal != null &&
+            savingsAmount != null &&
+            savingsAmount > 0) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8FA),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppColors.primary.withValues(alpha: 0.16),
+              ),
             ),
-          ],
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr('coupon.sheet_bundle_total'),
+                        style: AppFonts.poppins(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF71717A),
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            finalTotal == 0
+                                ? context.tr('coupon.free')
+                                : _formatBaht(finalTotal),
+                            style: AppFonts.poppins(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                              height: 1.15,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            _formatBaht(originalTotal),
+                            style: AppFonts.poppins(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: const Color(0xFFA1A1AA),
+                              decoration: TextDecoration.lineThrough,
+                              decorationColor: const Color(0xFFA1A1AA),
+                              height: 1.15,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.savings_rounded,
+                        size: 13,
+                        color: Color(0xFF059669),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        context.trArgs('coupon.sheet_save_amount', {
+                          'amount': _formatNum(savingsAmount),
+                        }),
+                        style: AppFonts.poppins(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF059669),
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
-      ),
+      ],
     );
   }
+}
 
-  Widget _itemPlaceholder(bool isGift) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isGift
-              ? [
-                  AppColors.primary.withValues(alpha: 0.14),
-                  AppColors.secondary.withValues(alpha: 0.10),
-                ]
-              : const [Color(0xFFFFF3F6), Color(0xFFFFF6F0)],
+class _QtyMiniButton extends StatelessWidget {
+  const _QtyMiniButton({
+    required this.icon,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: filled ? AppColors.primaryGradient : null,
+          color: filled ? null : AppColors.primary.withValues(alpha: 0.1),
         ),
-      ),
-      alignment: Alignment.center,
-      child: Icon(
-        isGift ? Icons.card_giftcard_rounded : Icons.restaurant_rounded,
-        size: 20,
-        color: AppColors.primary.withValues(alpha: 0.65),
+        child: Icon(
+          icon,
+          size: 15,
+          color: filled ? Colors.white : AppColors.primary,
+        ),
       ),
     );
   }
@@ -1390,6 +1642,7 @@ class _ActionNudgeBanner extends StatelessWidget {
 /// High-contrast primary gradient CTA with subtle periodic light sheen.
 class _PrimarySheenActionButton extends StatelessWidget {
   final bool enabled;
+  final bool isLoading;
   final VoidCallback onPressed;
   final IconData icon;
   final String label;
@@ -1397,6 +1650,7 @@ class _PrimarySheenActionButton extends StatelessWidget {
 
   const _PrimarySheenActionButton({
     required this.enabled,
+    this.isLoading = false,
     required this.onPressed,
     required this.icon,
     required this.label,
@@ -1428,7 +1682,7 @@ class _PrimarySheenActionButton extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: enabled ? onPressed : null,
+                onPressed: enabled && !isLoading ? onPressed : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.transparent,
                   disabledBackgroundColor: Colors.transparent,
@@ -1441,7 +1695,16 @@ class _PrimarySheenActionButton extends StatelessWidget {
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                icon: Icon(icon, size: 20),
+                icon: isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(icon, size: 20),
                 label: Text(
                   label,
                   style: AppFonts.poppins(

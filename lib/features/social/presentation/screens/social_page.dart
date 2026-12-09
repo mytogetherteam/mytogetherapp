@@ -17,14 +17,15 @@ import '../../data/models/social_reaction.dart';
 import '../../data/repositories/social_posts_repository.dart';
 import 'package:video_player/video_player.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
+import 'package:mytogetherapp/core/network/media_url.dart';
 import '../social_playback.dart';
 import '../widgets/social_comments_sheet.dart';
 import '../widgets/social_feed_status_view.dart';
 import '../widgets/social_media_pager.dart';
 import '../widgets/social_media_view.dart';
 import 'create_social_post_page.dart';
+import 'my_posts_page.dart';
 import 'tiktok_profile_page.dart';
-import 'package:share_plus/share_plus.dart';
 import '../../../home/presentation/screens/restaurant_detail_page.dart';
 
 /// Full-screen vertical social feed (For You from API).
@@ -387,43 +388,108 @@ class _SocialPageState extends State<SocialPage> {
     );
   }
 
-  Widget _buildCreateButton() {
+  Widget _buildMyProfileAvatarButton() {
+    final avatarRaw = AuthService().currentUser?.avatarUrl;
+    final avatarResolved =
+        (avatarRaw != null && avatarRaw.trim().isNotEmpty)
+            ? resolveMediaUrl(avatarRaw)
+            : '';
+
+    return GestureDetector(
+      onTap: _openMyPosts,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white.withValues(alpha: 0.16),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.6),
+            width: 1.3,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.28),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: avatarResolved.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: avatarResolved,
+                fit: BoxFit.cover,
+                errorWidget: (_, _, _) => const Icon(
+                  PhosphorIcons.userFill,
+                  size: 18,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(
+                PhosphorIcons.userFill,
+                size: 18,
+                color: Colors.white,
+              ),
+      ),
+    );
+  }
+
+  Widget _buildStatusComposerBar() {
     return GestureDetector(
       onTap: _openCreate,
       behavior: HitTestBehavior.opaque,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.22),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.38),
-                width: 1.2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.2),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: const Center(
-              child: Icon(
-                PhosphorIcons.plusBold,
-                size: 17,
-                color: Colors.white,
-              ),
-            ),
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.45),
+            width: 1.1,
           ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              PhosphorIcons.notePencil,
+              size: 17,
+              color: Colors.white.withValues(alpha: 0.88),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                context.tr('social.status_prompt'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppFonts.poppins(
+                  color: Colors.white.withValues(alpha: 0.94),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  shadows: const [
+                    Shadow(
+                      color: Colors.black54,
+                      blurRadius: 6,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
+  }
+
+  Future<void> _openMyPosts() async {
+    final changed = await MyPostsPage.open(context);
+    if (changed && mounted) {
+      await _loadInitial();
+    }
   }
 
   Future<void> _openCreate() async {
@@ -450,7 +516,7 @@ class _SocialPageState extends State<SocialPage> {
         fit: StackFit.expand,
         children: [
           _buildForYouBody(),
-          // ── Top header bar ─────────────────────────────────────────────
+          // ── Top header bar + transparent Facebook-style status composer ──
           Positioned(
             top: 0,
             left: 0,
@@ -459,33 +525,33 @@ class _SocialPageState extends State<SocialPage> {
               bottom: false,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: SizedBox(
-                  height: 44,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      // Left: App icon
-                      Positioned(
-                        left: 0,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.asset(
-                            'assets/images/app_icon_small.png',
-                            width: 32,
-                            height: 32,
-                            fit: BoxFit.cover,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 44,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          // Left: Current user avatar -> opens My Posts collection
+                          _buildMyProfileAvatarButton(),
+                          const SizedBox(width: 10),
+                          // Feed switcher centered in remaining width with safe scale-down
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.center,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: _buildFeedSwitcher(),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                      // Center: Centered tabs
-                      _buildFeedSwitcher(),
-                      // Right: Sleek frosted create button
-                      Positioned(
-                        right: 0,
-                        child: _buildCreateButton(),
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 6),
+                    _buildStatusComposerBar(),
+                  ],
                 ),
               ),
             ),
@@ -540,7 +606,7 @@ class _SocialPageState extends State<SocialPage> {
           color: AppColors.primary,
           backgroundColor: const Color(0xFF222228),
           displacement: 70,
-          edgeOffset: topPadding + 10,
+          edgeOffset: topPadding + 56,
           onRefresh: () => _loadInitial(isPullToRefresh: true),
           notificationPredicate: (notification) {
             return notification.depth == 0 && _currentPage == 0;
@@ -569,6 +635,7 @@ class _SocialPageState extends State<SocialPage> {
               preloadedController: _videoControllers[index],
               onDeleted: () => _loadInitial(),
               onFollowChanged: _onFollowChanged,
+              topOverlayOffset: 104,
             ),
           ),
         );
@@ -776,6 +843,7 @@ class _SocialFeedItem extends StatefulWidget {
   final bool isActive;
   final VideoPlayerController? preloadedController;
   final VoidCallback? onDeleted;
+  final double topOverlayOffset;
 
   const _SocialFeedItem({
     super.key,
@@ -784,6 +852,7 @@ class _SocialFeedItem extends StatefulWidget {
     this.preloadedController,
     this.onDeleted,
     this.onFollowChanged,
+    this.topOverlayOffset = 14,
   });
 
   @override
@@ -1213,18 +1282,6 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
     });
   }
 
-  Future<void> _sharePost() async {
-    AppHaptics.buttonTap();
-    final caption = widget.post.caption;
-    final link = 'https://api.mytogether.org/p/';
-    final shareText = caption.isNotEmpty
-        ? '\n\n'
-        : link;
-    try {
-      await Share.share(shareText);
-    } catch (_) {}
-  }
-
   Widget _buildShopActionChip() {
     if (widget.post.author.type != SocialAuthorType.shop ||
         widget.post.author.id <= 0) {
@@ -1362,15 +1419,6 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _toggleSave();
-                  },
-                ),
-                _MoreTile(
-                  icon: PhosphorIcons.shareFat,
-                  iconColor: Colors.white,
-                  label: context.tr('social.share'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _sharePost();
                   },
                 ),
                 if (_isOwnPost)
@@ -1621,14 +1669,19 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
             ),
           ),
           if (media.length > 1) ...[
+            // Page counter badge (`1/3`) placed cleanly below top header / opposite back button
             Positioned(
-              top: MediaQuery.paddingOf(context).top + 54,
-              left: 16,
+              top: MediaQuery.paddingOf(context).top + widget.topOverlayOffset,
+              right: 14,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
+                  color: Colors.black.withValues(alpha: 0.55),
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    width: 0.8,
+                  ),
                 ),
                 child: Text(
                   '${_mediaIndex + 1}/${media.length}',
@@ -1640,45 +1693,68 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
                 ),
               ),
             ),
+            // High-visibility bottom-center dots inside frosted dark pill
             Positioned(
-              top: MediaQuery.paddingOf(context).top + 58,
               left: 0,
               right: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(media.length, (i) {
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      _horizontalController.animateToPage(
-                        i,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 10,
-                      ),
-                      child: Container(
-                        width: i == _mediaIndex ? 16 : 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(3),
-                          color:
-                              i == _mediaIndex ? Colors.white : Colors.white38,
-                        ),
+              bottom: 6,
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.52),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        width: 0.8,
                       ),
                     ),
-                  );
-                }),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: List.generate(media.length, (i) {
+                        final isSelected = i == _mediaIndex;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            _horizontalController.animateToPage(
+                              i,
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeInOut,
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 3,
+                              vertical: 2,
+                            ),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              width: isSelected ? 18 : 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(3),
+                                color: isSelected
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.45),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
           Positioned(
             right: 10,
-            bottom: 24,
+            bottom: media.length > 1 ? 34 : 24,
             child: SafeArea(
               top: false,
               child: Column(
@@ -1754,12 +1830,6 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
                   ),
                   const SizedBox(height: 14),
                   _RailAction(
-                    icon: PhosphorIcons.shareFatFill,
-                    label: context.tr('social.share'),
-                    onTap: _sharePost,
-                  ),
-                  const SizedBox(height: 14),
-                  _RailAction(
                     icon: PhosphorIcons.dotsThreeCircle,
                     label: context.tr('common.more'),
                     onTap: _showMoreOptions,
@@ -1771,7 +1841,7 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
           Positioned(
             left: 14,
             right: 88,
-            bottom: 28,
+            bottom: media.length > 1 ? 36 : 28,
             child: SafeArea(
               top: false,
               child: Column(

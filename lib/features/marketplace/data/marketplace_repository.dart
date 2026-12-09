@@ -10,14 +10,25 @@ class MarketplaceRepository {
 
   final Dio _dio;
 
-  Future<List<MarketplacePost>> feed({int page = 1, int size = 12}) async {
+  Future<PagedApiResult<MarketplacePost>> feed({
+    int page = 1,
+    int size = 12,
+    CancelToken? cancelToken,
+  }) async {
     final response = await _dio.get(
       '${ApiClient.apiPrefix}/user/item-posts',
       queryParameters: {'page': page, 'size': size, 'type': 'MARKET'},
+      cancelToken: cancelToken,
     );
-    return ApiResponseUtils.parseContentPage(
+    final items = ApiResponseUtils.parseContentPage(
       response.data,
       MarketplacePost.fromJson,
+    );
+    return PagedApiResult.fromBody(
+      body: response.data,
+      page: page,
+      pageSize: size,
+      items: items,
     );
   }
 

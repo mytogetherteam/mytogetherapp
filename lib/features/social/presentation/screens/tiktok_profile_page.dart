@@ -6,6 +6,7 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import '../../../../core/auth/auth_service.dart';
 import '../../../../core/auth/guest_auth_guard.dart';
 import '../../../../core/localization/app_translations.dart';
+import '../../../../core/presentation/widgets/full_screen_image_viewer.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/haptic_splash_factory.dart';
 import '../../../home/presentation/screens/restaurant_detail_page.dart';
@@ -592,53 +593,62 @@ class _TikTokProfilePageState extends State<TikTokProfilePage> {
     return clean.characters.first.toUpperCase();
   }
 
+  void _openFullAvatar(String imageUrl) {
+    AppHaptics.buttonTap();
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        barrierDismissible: true,
+        pageBuilder: (context, _, _) => FullScreenImageViewer(
+          imageUrls: [imageUrl],
+          initialIndex: 0,
+          heroTagPrefix: 'tiktok_profile_${widget.author.id}_',
+        ),
+      ),
+    );
+  }
+
   Widget _buildAvatar() {
-    final avatarUrl = widget.author.avatarUrl;
+    final avatarUrl = widget.author.avatarUrl?.trim();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
     final isSuperAdmin = widget.author.displayName
         .toLowerCase()
         .contains('super admin');
-    final isUser = widget.author.type == SocialAuthorType.user;
 
     Widget avatarContent;
-    if (avatarUrl != null && avatarUrl.isNotEmpty) {
-      avatarContent = CachedNetworkImage(
-        imageUrl: avatarUrl,
-        fit: BoxFit.cover,
-        errorWidget: (context, url, error) => _buildFallbackAvatar(isSuperAdmin),
+    if (hasAvatar) {
+      avatarContent = Hero(
+        tag: 'tiktok_profile_${widget.author.id}_$avatarUrl',
+        child: CachedNetworkImage(
+          imageUrl: avatarUrl,
+          fit: BoxFit.cover,
+          errorWidget: (context, url, error) => _buildFallbackAvatar(isSuperAdmin),
+        ),
       );
     } else {
       avatarContent = _buildFallbackAvatar(isSuperAdmin);
     }
 
-    final gradient = isUser
-        ? _getGradientForName(widget.author.displayName)
-        : AppColors.primaryGradient;
-
-    return Container(
+    final avatarWidget = Container(
       width: 92,
       height: 92,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: gradient,
-        boxShadow: [
-          BoxShadow(
-            color: isUser
-                ? gradient.colors.first.withValues(alpha: 0.35)
-                : AppColors.primary.withValues(alpha: 0.35),
-            blurRadius: 16,
-            spreadRadius: 2,
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(3),
-      child: Container(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: Color(0xFF141416),
+        color: const Color(0xFF1E1E22),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.16),
+          width: 1,
         ),
-        padding: const EdgeInsets.all(2),
-        child: ClipOval(child: avatarContent),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: avatarContent,
+    );
+
+    if (!hasAvatar) return avatarWidget;
+    return GestureDetector(
+      onTap: () => _openFullAvatar(avatarUrl),
+      behavior: HitTestBehavior.opaque,
+      child: avatarWidget,
     );
   }
 

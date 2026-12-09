@@ -51,12 +51,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // Notifiers keep high-frequency UI changes (scroll, carousels, title swap)
   // from rebuilding this entire ~1000 line page.
   final ValueNotifier<int> _currentBannerIndex = ValueNotifier<int>(0);
+  late PageController _promoController;
+  Timer? _promoTimer;
+  final ValueNotifier<int> _currentPromoIndex = ValueNotifier<int>(0);
   late ScrollController _scrollController;
   final ValueNotifier<double> _headerOpacity = ValueNotifier<double>(0.0);
 
   List<BannerImageDto> _topBanners = [];
+  List<BannerImageDto> _bottomBanners = [];
   List<CouponModel> _bannerCoupons = [];
   bool _isLoadingBanners = true;
+  bool? _hasLiveFlashDeals;
 
   bool get _showCouponBanner => _bannerCoupons.isNotEmpty;
   int get _activeBannerCount =>
@@ -73,6 +78,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _showOtherServicesBadge = false;
   bool _showCurrencyBadge = false;
   bool _showVisaBadge = false;
+  bool _showMarketplaceBadge = false;
 
   @override
   void initState() {
@@ -80,6 +86,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scrollController = ScrollController()..addListener(_onScroll);
     _bannerController = PageController(initialPage: 10000);
+    _promoController = PageController(initialPage: 10000);
 
     // Dismiss any leftover keyboard from auth/onboarding
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -120,6 +127,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     });
 
+    _promoTimer ??= Timer.periodic(const Duration(seconds: 5), (Timer timer) {
+      if (_promoController.hasClients && _bottomBanners.length > 1) {
+        _promoController.nextPage(
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.easeInOut,
+        );
+      }
+    });
+
     _titleTimer ??= Timer.periodic(const Duration(seconds: 4), (Timer timer) {
       if (mounted && _bgThemeName != null && _bgThemeName!.trim().isNotEmpty) {
         _showThemeNameInAppBar.value = !_showThemeNameInAppBar.value;
@@ -129,8 +145,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _stopTimers() {
     _bannerTimer?.cancel();
+    _promoTimer?.cancel();
     _titleTimer?.cancel();
     _bannerTimer = null;
+    _promoTimer = null;
     _titleTimer = null;
   }
 
@@ -166,13 +184,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _loadBadgeVisibility() async {
     try {
+      final visitedMarketplace = await HomeBadgePrefs.hasVisitedMarketplace();
       final shouldShow = await HomeBadgePrefs.shouldShowHomeBadges();
       if (!shouldShow) {
-        if (mounted && (_showOtherServicesBadge || _showCurrencyBadge || _showVisaBadge)) {
+        if (mounted) {
           setState(() {
             _showOtherServicesBadge = false;
             _showCurrencyBadge = false;
             _showVisaBadge = false;
+            _showMarketplaceBadge = !visitedMarketplace;
           });
         }
         return;
@@ -187,6 +207,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _showOtherServicesBadge = !visitedOther;
           _showCurrencyBadge = !visitedCurrency;
           _showVisaBadge = !visitedVisa;
+          _showMarketplaceBadge = !visitedMarketplace;
         });
       }
 
@@ -215,6 +236,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_showVisaBadge) {
       setState(() => _showVisaBadge = false);
       HomeBadgePrefs.markVisitedVisa();
+    }
+  }
+
+  void _onMarketplaceTapped() {
+    if (_showMarketplaceBadge) {
+      setState(() => _showMarketplaceBadge = false);
+      HomeBadgePrefs.markVisitedMarketplace();
     }
   }
 
@@ -277,12 +305,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final (
         topBanners,
+        bottomBanners,
         bgThemeData,
         isFridayFreeDeliveryActive,
         activeCoupons,
       ) = await (
         RestaurantRepository.instance
             .getBanners(position: 'Promotions')
+            .catchError((_) => <BannerImageDto>[]),
+        RestaurantRepository.instance
+            .getBanners(position: 'Ads')
             .catchError((_) => <BannerImageDto>[]),
         RestaurantRepository.instance
             .getBackgroundTheme()
@@ -328,8 +360,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _currentBannerIndex.value = 0;
         }
 
+        if (bottomBanners.isNotEmpty) {
+          final currentPromoPage = _promoController.hasClients
+              ? (_promoController.page?.round() ?? 10000)
+              : 10000;
+          _currentPromoIndex.value = currentPromoPage % bottomBanners.length;
+        } else {
+          _currentPromoIndex.value = 0;
+        }
+
         setState(() {
           _topBanners = activeTopBanners;
+          _bottomBanners = bottomBanners;
           _bannerCoupons = activeCoupons;
           if (bgThemeData != null) {
             _bgImageUrl = bgThemeData['url'];
@@ -444,8 +486,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _stopTimers();
     NavigationController.instance.currentIndex.removeListener(_onTabVisibilityChanged);
     _bannerController.dispose();
+    _promoController.dispose();
     _scrollController.dispose();
     _currentBannerIndex.dispose();
+    _currentPromoIndex.dispose();
     _headerOpacity.dispose();
     _showThemeNameInAppBar.dispose();
     NavigationController.instance.tabScrollToTopRequest.removeListener(
@@ -635,6 +679,74 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+
+  /// Second promo banner (`Ads` position) shown below Categories ONLY when no
+  /// Flash card / live flash drop is currently active on HomePage.
+  Widget _buildSecondPromoBannerSection(BuildContext context) {
+    final bannerHeight = MediaQuery.of(context).size.width > 600 ? 280.0 : 150.0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        children: [
+          Container(
+            height: bannerHeight,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: PageView.builder(
+                controller: _promoController,
+                onPageChanged: (index) {
+                  if (_bottomBanners.isEmpty) return;
+                  _currentPromoIndex.value = index % _bottomBanners.length;
+                },
+                itemBuilder: (context, index) {
+                  if (_isLoadingBanners) {
+                    return const ImageSkeletonLoader(showLogo: true);
+                  }
+                  if (_bottomBanners.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final realIndex = index % _bottomBanners.length;
+                  final banner = _bottomBanners[realIndex];
+                  return GestureDetector(
+                    onTap: () => _showBannerModal(banner),
+                    child: CachedNetworkImage(
+                      fadeInDuration: Duration.zero,
+                      fadeOutDuration: Duration.zero,
+                      imageUrl: _getImageUrl(banner.image),
+                      memCacheWidth: 1000,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      placeholder: (context, url) =>
+                          const ImageSkeletonLoader(showLogo: true),
+                      errorWidget: (context, url, error) => Container(
+                        color: AppColors.primary,
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.broken_image,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (!_isLoadingBanners && _bottomBanners.length > 1)
+            ValueListenableBuilder<int>(
+              valueListenable: _currentPromoIndex,
+              builder: (context, currentIndex, _) =>
+                  _buildBannerDots(_bottomBanners.length, currentIndex),
+            ),
+        ],
+      ),
     );
   }
 
@@ -943,7 +1055,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   ),
                                   CategoryCard(
                                     title: context.tr('home.category_marketplace'),
-                                    icon: Icons.storefront_rounded,
+                                    assetPath:
+                                        'assets/images/services/box.png',
+                                    badgeText:
+                                        _showMarketplaceBadge ? 'NEW' : null,
+                                    isAnimatedBadge: _showMarketplaceBadge,
                                     onTap: () {
                                       if (GuestAuthGuard.isGuest) {
                                         Navigator.push(
@@ -955,6 +1071,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                         );
                                         return;
                                       }
+                                      _onMarketplaceTapped();
                                       Navigator.push(
                                         context,
                                         MaterialPageRoute(
@@ -973,7 +1090,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               radiusKm: 20,
                               // Restaurants Nearby already leaves 48 above its title.
                               gapBelow: 8,
+                              onHasLiveDealsChanged: (hasLive) {
+                                if (!mounted || _hasLiveFlashDeals == hasLive) {
+                                  return;
+                                }
+                                setState(() => _hasLiveFlashDeals = hasLive);
+                              },
                             ),
+                            if (_hasLiveFlashDeals == false &&
+                                (_isLoadingBanners || _bottomBanners.isNotEmpty))
+                              _buildSecondPromoBannerSection(context),
                             RestaurantsNearbySection(
                               key: ValueKey('nearby_$_refreshKey'),
                             ),

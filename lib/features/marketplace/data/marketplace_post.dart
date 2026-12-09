@@ -13,6 +13,7 @@ class MarketplacePost {
   final double? price;
   final int? authorId;
   final String authorName;
+  final String? authorAvatarUrl;
   final List<MarketplacePhoto> photoItems;
   final int likeCount;
   final int commentCount;
@@ -25,6 +26,7 @@ class MarketplacePost {
     required this.price,
     required this.authorId,
     required this.authorName,
+    this.authorAvatarUrl,
     required this.photoItems,
     required this.likeCount,
     required this.commentCount,
@@ -77,6 +79,7 @@ class MarketplacePost {
       price: price,
       authorId: authorId,
       authorName: name.isEmpty ? 'MyTogether' : name,
+      authorAvatarUrl: _extractAvatar(json, user),
       photoItems: photos,
       likeCount: (json['likeCount'] as num?)?.toInt() ?? 0,
       commentCount: (json['commentCount'] as num?)?.toInt() ?? 0,
@@ -98,6 +101,7 @@ class MarketplacePost {
       price: price,
       authorId: authorId,
       authorName: authorName,
+      authorAvatarUrl: authorAvatarUrl,
       photoItems: photoItems,
       likeCount: likeCount ?? this.likeCount,
       commentCount: commentCount ?? this.commentCount,
@@ -110,25 +114,53 @@ class MarketplacePost {
 class MarketplaceComment {
   final int id;
   final String content;
+  final int? authorId;
   final String authorName;
+  final String? authorAvatarUrl;
 
   const MarketplaceComment({
     required this.id,
     required this.content,
+    this.authorId,
     required this.authorName,
+    this.authorAvatarUrl,
   });
 
   factory MarketplaceComment.fromJson(Map<String, dynamic> json) {
     final user = json['user'];
     String name = '';
+    int? authorId;
     if (user is Map) {
+      authorId = (user['id'] as num?)?.toInt();
       name = user['name']?.toString().trim() ?? '';
       if (name.isEmpty) name = user['username']?.toString().trim() ?? '';
     }
     return MarketplaceComment(
       id: (json['id'] as num).toInt(),
       content: json['content']?.toString() ?? '',
+      authorId: authorId,
       authorName: name.isEmpty ? 'MyTogether' : name,
+      authorAvatarUrl: _extractAvatar(json, user),
     );
   }
+}
+
+String? _extractAvatar(Map<String, dynamic> json, dynamic user) {
+  final candidates = <dynamic>[
+    if (user is Map) ...[
+      user['profileUrl'],
+      user['avatarUrl'],
+      user['avatar'],
+      user['profileImage'],
+      user['logoUrl'],
+    ],
+    json['authorAvatarUrl'],
+    json['userProfileUrl'],
+    json['profileUrl'],
+  ];
+  for (final candidate in candidates) {
+    final resolved = FileUrlUtil.resolve(candidate);
+    if (resolved.isNotEmpty) return resolved;
+  }
+  return null;
 }

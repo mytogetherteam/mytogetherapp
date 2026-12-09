@@ -224,7 +224,8 @@ class _FoodPageState extends State<FoodPage> {
                         ),
                         const SizedBox(height: 16),
                         const FoodCategoriesSection(),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 18),
+                        const AllShopMyDaysSection(),
                         FoodQuickAccessSection(
                           onNearbyTap: () =>
                               _openPage(const RestaurantNearbyListPage()),
@@ -242,35 +243,39 @@ class _FoodPageState extends State<FoodPage> {
                           ),
                         ),
                         const SizedBox(height: 28),
-                        if (_showDiscountAndCollectionRails) ...[
-                          const CollectionsSection(),
-                          const SizedBox(height: 26),
-                        ],
                         const FlashEventsSection(
                           radiusKm: 20,
                           topGap: 0,
-                          gapBelow: 26,
+                          gapBelow: 22,
                         ),
-                        const OrderAgainSection(),
-                        const AllShopMyDaysSection(),
-                        const FoodLeaderboardSection(),
-                        const SizedBox(height: 26),
-                        const FoodPromotionsCarousel(),
                         CouponRailSection(
                           key: ValueKey('food_eb_coupons_$_refreshKey'),
                           title: context.tr('coupon.discounts_title'),
                           target: 'EARLY_BIRD',
-                          topGap: 26,
+                          topGap: 0,
+                          bottomGap: 20,
                         ),
                         CouponRailSection(
                           key: ValueKey('food_coupons_$_refreshKey'),
                           title: context.tr('coupon.coupons_title'),
                           target: 'ALL',
+                          topGap: 0,
+                          bottomGap: 22,
                         ),
-                        if (_showDiscountAndCollectionRails)
+                        if (_showDiscountAndCollectionRails) ...[
+                          const CollectionsSection(),
+                          const SizedBox(height: 26),
+                        ],
+                        const OrderAgainSection(),
+                        const FoodLeaderboardSection(),
+                        const SizedBox(height: 14),
+                        const FoodPromotionsCarousel(),
+                        if (_showDiscountAndCollectionRails) ...[
+                          const SizedBox(height: 22),
                           FoodDiscountSelectionSection(
                             key: ValueKey('discount_$_refreshKey'),
                           ),
+                        ],
                         const SizedBox(height: 26),
                         const FoodRestaurantsSection(),
                         const TrendingShopsSection(),
