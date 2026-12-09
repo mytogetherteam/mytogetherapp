@@ -150,6 +150,7 @@ class _NotificationsPageState extends State<NotificationsPage> with SingleTicker
       body: n.body,
       type: n.type,
       referenceId: n.referenceId,
+      itemPostId: n.itemPostId,
       imageUrl: n.imageUrl,
       sentAt: n.sentAt,
       readAt: DateTime.now(),

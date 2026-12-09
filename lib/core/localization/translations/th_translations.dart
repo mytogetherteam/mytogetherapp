@@ -870,6 +870,28 @@ const Map<String, String> kThTranslations = {
       'กรุณารอสักครู่ — เรากำลังยืนยันกับร้านอาหาร',
   'order_tracking.taking_longer':
       'ใช้เวลานานกว่าปกติเล็กน้อย ร้านอาจมีออเดอร์อื่นอยู่ — รอสักครู่นะครับ',
+  'order_tracking.browse_home': 'ดูหน้าหลัก',
+  'order_tracking.stage_0_title': 'ส่งออเดอร์ถึงร้านแล้ว',
+  'order_tracking.stage_0_sub': 'ร้านเพิ่งได้รับออเดอร์ของคุณ',
+  'order_tracking.stage_1_title': 'ร้านกำลังตรวจดูรายการ',
+  'order_tracking.stage_1_sub':
+      'กำลังเช็กวัตถุดิบในครัว — แจ้งเตือนทันทีที่ยืนยัน',
+  'order_tracking.stage_2_title': 'กำลังเตรียมคิวในครัว',
+  'order_tracking.stage_2_sub':
+      'เล่นแอปต่อได้เลย — แจ้งเตือนทันทีเมื่อเริ่มปรุง',
+  'order_tracking.stage_3_title': 'กำลังรักษาคิวให้คุณอยู่',
+  'order_tracking.stage_3_sub':
+      'ร้านอาจกำลังยุ่ง — ทักแชทหรือโทรสอบถามร้านได้ตลอด',
+  'order_tracking.live_pill_sent': 'อยู่ในคิวร้านแล้ว',
+  'order_tracking.live_pill_reviewing': 'ร้านกำลังตรวจ',
+  'order_tracking.live_pill_holding': 'จองคิวไว้ให้แล้ว',
+  'order_tracking.cancel_confirm_queue':
+      'ออเดอร์ของคุณอยู่ในคิวของ {shop} แล้ว หากยกเลิกตอนนี้จะต้องเสียคิวและเริ่มรอใหม่ทั้งหมด',
+  'order_tracking.check_with_shop_hint': 'ลองสอบถามร้านก่อนยกเลิกไหม?',
+  'order_tracking.call_shop': 'โทรหาร้าน',
+  'order_tracking.km_away': 'ห่าง {km} กม.',
+  'order_tracking.est_delivery_mins': '~{mins} นาที',
+  'order_tracking.pickup_order': 'รับเองที่ร้าน',
   'active_order.awaiting_confirmation': 'รอยืนยัน',
   'active_order.awaiting_payment': 'รอชำระเงิน',
   'active_order.delivered': 'จัดส่งเสร็จแล้ว!',

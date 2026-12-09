@@ -689,9 +689,7 @@ class NotificationService {
     }
 
     final itemPostId = int.tryParse(data['itemPostId']?.toString() ?? '');
-    if (message != null &&
-        itemPostId != null &&
-        subType == 'MARKETPLACE_POST') {
+    if (message != null && itemPostId != null) {
       _navigateWhenReady((nav) {
         nav.push(
           MaterialPageRoute(

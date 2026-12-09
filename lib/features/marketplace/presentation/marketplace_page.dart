@@ -388,48 +388,23 @@ class _MarketplacePageState extends State<MarketplacePage> {
               ),
             ),
           ),
-          if (_isScrolled) ...[
+          if (_isScrolled)
             GestureDetector(
               onTap: _openCreate,
               child: Container(
                 width: 36,
                 height: 36,
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppColors.primary.withValues(alpha: 0.1),
+                  gradient: AppColors.primaryGradient,
                 ),
                 child: const Icon(
                   Icons.add_rounded,
-                  color: AppColors.primary,
+                  color: Colors.white,
                   size: 20,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-          ],
-          GestureDetector(
-            onTap: _openMyPosts,
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: AppColors.primaryGradient,
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.3),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                PhosphorIconsRegular.layout,
-                color: Colors.white,
-                size: 19,
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -532,7 +507,10 @@ class _MarketplacePageState extends State<MarketplacePage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                _SellStatusBar(onTap: _openCreate),
+                _SellStatusBar(
+                  onTap: _openCreate,
+                  onProfileTap: _openMyPosts,
+                ),
               ],
             ),
           ),
@@ -753,91 +731,108 @@ class _MarketplacePageState extends State<MarketplacePage> {
 }
 
 class _SellStatusBar extends StatelessWidget {
-  const _SellStatusBar({required this.onTap});
+  const _SellStatusBar({required this.onTap, required this.onProfileTap});
 
   final VoidCallback onTap;
+  final VoidCallback onProfileTap;
 
   @override
   Widget build(BuildContext context) {
     final avatarResolved = FileUrlUtil.resolve(AuthService().currentUser?.avatarUrl);
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.94),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.white),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF0F172A).withValues(alpha: 0.08),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFFF3F4F6),
-                border: Border.all(
-                  color: const Color(0xFFE5E7EB),
-                  width: 1,
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.only(left: 6, right: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: onProfileTap,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFF3F4F6),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.35),
+                    width: 1.3,
+                  ),
                 ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: avatarResolved.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: avatarResolved,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, _, _) => const Icon(
+                clipBehavior: Clip.antiAlias,
+                child: avatarResolved.isNotEmpty
+                    ? CachedNetworkImage(
+                        imageUrl: avatarResolved,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, _, _) => const Icon(
+                          PhosphorIcons.userFill,
+                          size: 16,
+                          color: Color(0xFF6B7280),
+                        ),
+                      )
+                    : const Icon(
                         PhosphorIcons.userFill,
                         size: 16,
                         color: Color(0xFF6B7280),
                       ),
-                    )
-                  : const Icon(
-                      PhosphorIcons.userFill,
-                      size: 16,
-                      color: Color(0xFF6B7280),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: onTap,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 6),
+                    const Icon(
+                      PhosphorIcons.notePencil,
+                      size: 17,
+                      color: AppColors.primary,
                     ),
-            ),
-            const SizedBox(width: 10),
-            const Icon(
-              PhosphorIcons.notePencil,
-              size: 17,
-              color: AppColors.primary,
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                context.tr('marketplace.sell'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppFonts.poppins(
-                  color: const Color(0xFF475569),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        context.tr('marketplace.sell'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppFonts.poppins(
+                          color: const Color(0xFF475569),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(right: 4),
+                      child: Icon(
+                        PhosphorIcons.images,
+                        size: 19,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: Icon(
-                PhosphorIcons.images,
-                size: 19,
-                color: Color(0xFF64748B),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

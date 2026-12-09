@@ -153,21 +153,64 @@ class MarketplaceRepository {
     throw Exception('Could not update the like');
   }
 
-  Future<List<MarketplaceComment>> comments(int id) async {
+  Future<PagedApiResult<MarketplaceComment>> comments(
+    int id, {
+    int page = 1,
+    int size = 30,
+    CancelToken? cancelToken,
+  }) async {
     final response = await _dio.get(
       '${ApiClient.apiPrefix}/user/item-posts/$id/comments',
-      queryParameters: {'page': 1, 'size': 50},
+      queryParameters: {'page': page, 'size': size},
+      cancelToken: cancelToken,
     );
-    return ApiResponseUtils.parseContentPage(
+    final items = ApiResponseUtils.parseContentPage(
+      response.data,
+      MarketplaceComment.fromJson,
+    );
+    return PagedApiResult.fromBody(
+      body: response.data,
+      page: page,
+      pageSize: size,
+      items: items,
+    );
+  }
+
+  Future<MarketplaceComment?> addComment(
+    int id,
+    String content, {
+    int? parentId,
+  }) async {
+    final response = await _dio.post(
+      '${ApiClient.apiPrefix}/user/item-posts/$id/comments',
+      data: {'content': content, 'parentId': ?parentId},
+    );
+    return ApiResponseUtils.parseDataObject(
       response.data,
       MarketplaceComment.fromJson,
     );
   }
 
-  Future<void> addComment(int id, String content) async {
-    await _dio.post(
-      '${ApiClient.apiPrefix}/user/item-posts/$id/comments',
-      data: {'content': content},
+  Future<void> deleteComment(int id, int commentId) async {
+    await _dio.delete(
+      '${ApiClient.apiPrefix}/user/item-posts/$id/comments/$commentId',
     );
+  }
+
+  Future<({bool liked, int likeCount})> toggleCommentLike(
+    int id,
+    int commentId,
+  ) async {
+    final response = await _dio.post(
+      '${ApiClient.apiPrefix}/user/item-posts/$id/comments/$commentId/like',
+    );
+    final raw = ApiResponseUtils.unwrapData(response.data);
+    if (raw is Map) {
+      return (
+        liked: raw['liked'] == true,
+        likeCount: (raw['likeCount'] as num?)?.toInt() ?? 0,
+      );
+    }
+    throw Exception('Could not update comment like');
   }
 }

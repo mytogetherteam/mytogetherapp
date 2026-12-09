@@ -884,6 +884,28 @@ const Map<String, String> kMmTranslations = {
       'ခဏလေးစောင့်ပါနော် — ဆိုင်က အတည်ပြုနေပါတယ်။',
   'order_tracking.taking_longer':
       'ပုံမှန်ထက် နည်းနည်း ကြာနေပါတယ်။ ဆိုင်မှာ အော်ဒါများရှိနိုင်ပါတယ် — ခဏစောင့်ပေးပါ။',
+  'order_tracking.browse_home': 'App ကြည့်မည်',
+  'order_tracking.stage_0_title': 'ဆိုင်သို့ အော်ဒါပို့ပြီးပါပြီ',
+  'order_tracking.stage_0_sub': 'ဆိုင်စက်ထဲသို့ အော်ဒါဝင်သွားပါပြီ',
+  'order_tracking.stage_1_title': 'ဟင်းပွဲများ စစ်ဆေးနေပါတယ်',
+  'order_tracking.stage_1_sub':
+      'မီးဖိုချောင်မှ စစ်ဆေးနေပါတယ် — အတည်ပြုတာနဲ့ ချက်ချင်းသိရပါမယ်',
+  'order_tracking.stage_2_title': 'မကြာမီ အတည်ပြုပေးပါမယ်',
+  'order_tracking.stage_2_sub':
+      'App ထဲ လျှောက်ကြည့်နေနိုင်ပါတယ် — စချက်တာနဲ့ အသံမြည်ပေးပါမယ်',
+  'order_tracking.stage_3_title': 'သင့် Queue နေရာ ထိန်းသိမ်းထားပါတယ်',
+  'order_tracking.stage_3_sub':
+      'ဆိုင်အလုပ်များနေပုံရပါတယ် — ဆိုင်ကို Chat / ဖုန်းဆက် မေးနိုင်ပါတယ်',
+  'order_tracking.live_pill_sent': 'Queue ထဲရောက်ပြီး',
+  'order_tracking.live_pill_reviewing': 'ဆိုင်စစ်ဆေးနေဆဲ',
+  'order_tracking.live_pill_holding': 'ဦးစားပေး Queue ထိန်းထား',
+  'order_tracking.cancel_confirm_queue':
+      '{shop} ရဲ့ Queue ထဲ သင့်အော်ဒါ ရောက်နေပါပြီ။ အခု Cancel လုပ်လိုက်ရင် Queue နေရာပျက်ပြီး အစကနေ ပြန်မှာစောင့်ရပါမယ်။',
+  'order_tracking.check_with_shop_hint': 'Cancel မလုပ်ခင် ဆိုင်ကို အရင်မေးကြည့်မလား?',
+  'order_tracking.call_shop': 'ဖုန်းဆက်မယ်',
+  'order_tracking.km_away': '{km} km အကွာ',
+  'order_tracking.est_delivery_mins': '~{mins} မိနစ်',
+  'order_tracking.pickup_order': 'ဆိုင်တွင် ကိုယ်တိုင်ယူမည်',
   'active_order.awaiting_confirmation': 'အတည်ပြုချက် စောင့်နေတယ်',
   'active_order.awaiting_payment': 'ငွေပေးချေရန် စောင့်နေတယ်',
   'active_order.delivered': 'အော်ဒါပို့ဆောင်ပြီး!',

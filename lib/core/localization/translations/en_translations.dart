@@ -889,6 +889,28 @@ const Map<String, String> kEnTranslations = {
       'Please wait a little while — we\'re confirming with the restaurant.',
   'order_tracking.taking_longer':
       'This is taking a bit longer than usual. The restaurant may be busy — hang tight.',
+  'order_tracking.browse_home': 'Browse',
+  'order_tracking.stage_0_title': 'Order sent to kitchen',
+  'order_tracking.stage_0_sub': 'The restaurant just received your order',
+  'order_tracking.stage_1_title': 'Reviewing your dishes',
+  'order_tracking.stage_1_sub':
+      'Checking kitchen items — we\'ll notify you right away',
+  'order_tracking.stage_2_title': 'Almost set in kitchen',
+  'order_tracking.stage_2_sub':
+      'Feel free to browse — we\'ll chime when cooking starts',
+  'order_tracking.stage_3_title': 'Holding your spot in queue',
+  'order_tracking.stage_3_sub':
+      'Kitchen looks busy — message or call the shop anytime',
+  'order_tracking.live_pill_sent': 'Order in Queue',
+  'order_tracking.live_pill_reviewing': 'Checking Kitchen',
+  'order_tracking.live_pill_holding': 'Priority Spot Held',
+  'order_tracking.cancel_confirm_queue':
+      'Your order with {shop} is already in their queue. Cancelling now gives up your spot and you\'ll need to start over.',
+  'order_tracking.check_with_shop_hint': 'Want to check with the shop first?',
+  'order_tracking.call_shop': 'Call shop',
+  'order_tracking.km_away': '{km} km away',
+  'order_tracking.est_delivery_mins': '~{mins} mins',
+  'order_tracking.pickup_order': 'Self Pickup',
   'active_order.awaiting_confirmation': 'Awaiting Confirmation',
   'active_order.awaiting_payment': 'Awaiting Payment',
   'active_order.delivered': 'Order Delivered!',

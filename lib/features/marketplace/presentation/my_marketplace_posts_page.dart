@@ -611,9 +611,11 @@ class _MyPostListCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: SizedBox(
-                      height: 88,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 88),
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -627,82 +629,88 @@ class _MyPostListCard extends StatelessWidget {
                               fontWeight: FontWeight.w400,
                             ),
                           ),
-                          const Spacer(),
-                          Row(
+                          const SizedBox(height: 6),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (post.priceLabel != null) ...[
-                                GradientText(
-                                  post.priceLabel!,
-                                  gradient: AppColors.primaryGradient,
-                                  style: AppFonts.poppins(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.1,
+                              Row(
+                                children: [
+                                  if (post.priceLabel != null) ...[
+                                    GradientText(
+                                      post.priceLabel!,
+                                      gradient: AppColors.primaryGradient,
+                                      style: AppFonts.poppins(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      context.relativeTime(post.createdAt),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppFonts.poppins(
+                                        fontSize: 11,
+                                        color: const Color(0xFF9CA3AF),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  context.relativeTime(post.createdAt),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppFonts.poppins(
-                                    fontSize: 11,
-                                    color: const Color(0xFF9CA3AF),
-                                    fontWeight: FontWeight.w500,
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Icon(
+                                    post.likedByMe
+                                        ? Icons.favorite_rounded
+                                        : Icons.favorite_border_rounded,
+                                    size: 14,
+                                    color: post.likedByMe
+                                        ? AppColors.primary
+                                        : const Color(0xFF9CA3AF),
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(
-                                post.likedByMe
-                                    ? Icons.favorite_rounded
-                                    : Icons.favorite_border_rounded,
-                                size: 14,
-                                color: post.likedByMe
-                                    ? AppColors.primary
-                                    : const Color(0xFF9CA3AF),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${post.likeCount}',
-                                style: AppFonts.poppins(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF6B7280),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              const Icon(
-                                Icons.chat_bubble_outline_rounded,
-                                size: 13,
-                                color: Color(0xFF9CA3AF),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${post.commentCount}',
-                                style: AppFonts.poppins(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF6B7280),
-                                ),
-                              ),
-                              const Spacer(),
-                              _CardMiniAction(
-                                icon: Icons.edit_outlined,
-                                color: const Color(0xFF4B5563),
-                                onTap: deleting ? null : onEdit,
-                              ),
-                              const SizedBox(width: 6),
-                              _CardMiniAction(
-                                icon: Icons.delete_outline_rounded,
-                                color: const Color(0xFFEF4444),
-                                onTap: deleting ? null : onDelete,
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${post.likeCount}',
+                                    style: AppFonts.poppins(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF6B7280),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  const Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 13,
+                                    color: Color(0xFF9CA3AF),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${post.commentCount}',
+                                    style: AppFonts.poppins(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF6B7280),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  _CardMiniAction(
+                                    icon: Icons.edit_outlined,
+                                    color: const Color(0xFF4B5563),
+                                    onTap: deleting ? null : onEdit,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _CardMiniAction(
+                                    icon: Icons.delete_outline_rounded,
+                                    color: const Color(0xFFEF4444),
+                                    onTap: deleting ? null : onDelete,
+                                  ),
+                                ],
                               ),
                             ],
                           ),

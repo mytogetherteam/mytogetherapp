@@ -4,6 +4,7 @@ class NotificationModel {
   final String body;
   final String type;
   final int? referenceId;
+  final int? itemPostId;
   final String? imageUrl;
   final DateTime sentAt;
   final DateTime? readAt;
@@ -15,6 +16,7 @@ class NotificationModel {
     required this.body,
     required this.type,
     this.referenceId,
+    this.itemPostId,
     this.imageUrl,
     required this.sentAt,
     this.readAt,
@@ -50,12 +52,9 @@ class NotificationModel {
           dataMap?['orderId'] ??
           dataMap?['referenceId'],
     );
+    final itemPostId = _parseReferenceId(dataMap?['itemPostId']);
     if (mainType == 'SOCIAL') {
-      referenceId = _parseReferenceId(dataMap?['postId']) ?? referenceId;
-      if (subType == 'MARKETPLACE_POST') {
-        referenceId =
-            _parseReferenceId(dataMap?['itemPostId']) ?? referenceId;
-      }
+      referenceId = itemPostId ?? _parseReferenceId(dataMap?['postId']) ?? referenceId;
     }
     if (mainType == 'FLASH') {
       referenceId = _parseReferenceId(dataMap?['flashEventId']) ?? referenceId;
@@ -73,6 +72,7 @@ class NotificationModel {
           '',
       type: type,
       referenceId: referenceId,
+      itemPostId: itemPostId,
       imageUrl: json['imageUrl']?.toString(),
       sentAt: sentAtRaw != null
           ? DateTime.parse(sentAtRaw.toString())
@@ -93,12 +93,13 @@ class NotificationModel {
   bool get isOrderNotification =>
       type == 'ORDER_STATUS' && referenceId != null;
 
+  bool get isMarketplaceNotification =>
+      (type == 'MARKETPLACE_POST' || itemPostId != null) && referenceId != null;
+
   bool get isSocialNotification =>
+      !isMarketplaceNotification &&
       (type == 'POST_LIKED' || type == 'POST_COMMENTED') &&
       referenceId != null;
-
-  bool get isMarketplaceNotification =>
-      type == 'MARKETPLACE_POST' && referenceId != null;
 
   /// A flash drop or sale just started, or a sale is in its last hour.
   bool get isFlashNotification =>
