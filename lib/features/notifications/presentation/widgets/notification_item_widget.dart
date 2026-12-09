@@ -104,6 +104,10 @@ class NotificationItemWidget extends StatelessWidget {
         iconData = Icons.notifications_none_outlined;
         iconColor = AppColors.primary; // Main pink for admin
         break;
+      case 'COUPON_PUBLISHED':
+        iconData = Icons.local_offer_outlined;
+        iconColor = AppColors.primary;
+        break;
       case 'MARKETPLACE_POST':
         iconData = Icons.storefront_outlined;
         iconColor = AppColors.primary;

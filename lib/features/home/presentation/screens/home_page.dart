@@ -1087,7 +1087,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
                             FlashEventsSection(
                               key: ValueKey('flash_${_refreshKey}_$_flashVisit'),
-                              radiusKm: 20,
                               // Restaurants Nearby already leaves 48 above its title.
                               gapBelow: 8,
                               onHasLiveDealsChanged: (hasLive) {

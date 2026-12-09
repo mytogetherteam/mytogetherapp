@@ -56,6 +56,9 @@ class NotificationModel {
         referenceId =
             _parseReferenceId(dataMap?['itemPostId']) ?? referenceId;
       }
+      if (subType == 'COUPON_PUBLISHED') {
+        referenceId = _parseReferenceId(dataMap?['shopId']) ?? referenceId;
+      }
     }
     if (mainType == 'FLASH') {
       referenceId = _parseReferenceId(dataMap?['flashEventId']) ?? referenceId;
@@ -99,6 +102,10 @@ class NotificationModel {
 
   bool get isMarketplaceNotification =>
       type == 'MARKETPLACE_POST' && referenceId != null;
+
+  /// A public coupon was published for people near the shop.
+  bool get isCouponNotification =>
+      type == 'COUPON_PUBLISHED' && referenceId != null;
 
   /// A flash drop or sale just started, or a sale is in its last hour.
   bool get isFlashNotification =>

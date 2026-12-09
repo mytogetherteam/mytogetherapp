@@ -23,7 +23,14 @@ import 'location_skeleton_loader.dart';
 class LocationSelectionModal extends StatefulWidget {
   final Function(PlaceResult)? onLocationSelected;
 
-  const LocationSelectionModal({super.key, this.onLocationSelected});
+  /// Food hides the search row and the map picker. Checkout keeps both.
+  final bool showSearchAndMap;
+
+  const LocationSelectionModal({
+    super.key,
+    this.onLocationSelected,
+    this.showSearchAndMap = true,
+  });
 
   @override
   State<LocationSelectionModal> createState() => _LocationSelectionModalState();
@@ -360,7 +367,8 @@ class _LocationSelectionModalState extends State<LocationSelectionModal> {
                 ),
               ),
 
-              // Mock Search Bar (Routes to Search Page)
+              if (widget.showSearchAndMap) ...[
+              // Search row. Hidden on the Food tab; checkout still shows it.
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 child: InkWell(
@@ -388,6 +396,7 @@ class _LocationSelectionModalState extends State<LocationSelectionModal> {
                 ),
               ),
               Divider(height: 1, color: Colors.grey.shade100),
+              ],
 
               // Scrollable Body
               Flexible(
@@ -409,8 +418,8 @@ class _LocationSelectionModalState extends State<LocationSelectionModal> {
                           ),
                         ),
                       ],
-                      // Map Picker
-                      if (!_isGuest)
+                      // Map picker. Hidden on the Food tab; checkout still shows it.
+                      if (!_isGuest && widget.showSearchAndMap)
                         InkWell(
                           onTap: () async {
                             Navigator.pop(context); // Close modal

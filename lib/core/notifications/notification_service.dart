@@ -21,6 +21,7 @@ import 'package:mytogetherapp/features/chat/presentation/screens/chat_page.dart'
 import 'package:mytogetherapp/features/chat/presentation/widgets/in_app_chat_banner.dart';
 import 'package:mytogetherapp/core/utils/navigation_controller.dart';
 import 'package:mytogetherapp/features/social/presentation/screens/shared_post_page.dart';
+import 'package:mytogetherapp/features/home/presentation/screens/restaurant_detail_page.dart';
 import 'package:mytogetherapp/features/marketplace/presentation/marketplace_detail_page.dart';
 import 'package:mytogetherapp/features/visa/data/services/thailand_alert_service.dart';
 
@@ -679,6 +680,20 @@ class NotificationService {
     }
 
     final subType = data['subType']?.toString().toUpperCase();
+    final couponShopId = int.tryParse(data['shopId']?.toString() ?? '');
+    if (message != null &&
+        couponShopId != null &&
+        subType == 'COUPON_PUBLISHED') {
+      _navigateWhenReady((nav) {
+        nav.push(
+          MaterialPageRoute(
+            builder: (_) => RestaurantDetailPage(id: couponShopId.toString()),
+          ),
+        );
+      });
+      return;
+    }
+
     if (message != null &&
         (subType == 'FLASH_SALE_ENDING' || subType == 'FLASH_EVENT_STARTED')) {
       _navigateWhenReady((nav) {

@@ -19,6 +19,7 @@ import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:mytogetherapp/core/utils/price_formatter.dart';
 import 'package:mytogetherapp/features/auth/data/repositories/user_location_repository.dart';
 import 'package:mytogetherapp/features/home/data/flash_items_cache.dart';
+import 'package:mytogetherapp/features/home/data/nearby_radius.dart';
 import 'package:mytogetherapp/features/home/data/shop_order_state_cache.dart';
 import 'package:mytogetherapp/features/home/presentation/screens/restaurant_detail_page.dart';
 import 'package:mytogetherapp/features/wishlist/data/repositories/wishlist_repository.dart';
@@ -36,7 +37,8 @@ import 'order_unavailability_ui.dart';
 /// Guests see nothing. The row stays hidden until an event has started.
 /// A failed load still shows a retry.
 class FlashEventsSection extends StatefulWidget {
-  final double radiusKm;
+  /// When null, the section uses the admin distance (fallback 10 km).
+  final double? radiusKm;
   final double topGap;
 
   /// Space under the showcase container. Home passes a smaller value because
@@ -49,7 +51,7 @@ class FlashEventsSection extends StatefulWidget {
 
   const FlashEventsSection({
     super.key,
-    this.radiusKm = 20,
+    this.radiusKm,
     this.topGap = 12,
     this.gapBelow = 36,
     this.onHasLiveDealsChanged,
@@ -180,6 +182,7 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
     try {
       final coords =
           await UserLocationRepository.instance.resolveActiveCoordinates();
+      final radiusKm = widget.radiusKm ?? await NearbyRadius.currentKm();
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/flash-events',
         queryParameters: {
@@ -187,7 +190,7 @@ class _FlashEventsSectionState extends State<FlashEventsSection>
           'size': 40,
           'latitude': coords.lat,
           'longitude': coords.lon,
-          'radiusKm': widget.radiusKm,
+          'radiusKm': radiusKm,
           'deliveryEnabled': true,
         },
         options: Options(
