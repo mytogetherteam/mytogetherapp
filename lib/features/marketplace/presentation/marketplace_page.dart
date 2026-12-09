@@ -16,6 +16,7 @@ import '../data/marketplace_post.dart';
 import '../data/marketplace_repository.dart';
 import 'marketplace_create_page.dart';
 import 'marketplace_detail_page.dart';
+import 'my_marketplace_posts_page.dart';
 import 'widgets/marketplace_avatar.dart';
 
 class MarketplacePage extends StatefulWidget {
@@ -220,6 +221,14 @@ class _MarketplacePageState extends State<MarketplacePage> {
     if (created == true) _load(reset: true);
   }
 
+  Future<void> _openMyPosts() async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const MyMarketplacePostsPage()),
+    );
+    if (changed == true && mounted) _load(reset: true);
+  }
+
   Future<void> _like(MarketplacePost post) async {
     if (!_pendingLikes.add(post.id)) return;
     final index = _posts.indexWhere((item) => item.id == post.id);
@@ -379,23 +388,48 @@ class _MarketplacePageState extends State<MarketplacePage> {
               ),
             ),
           ),
-          if (_isScrolled)
+          if (_isScrolled) ...[
             GestureDetector(
               onTap: _openCreate,
               child: Container(
                 width: 36,
                 height: 36,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: AppColors.primaryGradient,
+                  color: AppColors.primary.withValues(alpha: 0.1),
                 ),
                 child: const Icon(
                   Icons.add_rounded,
-                  color: Colors.white,
+                  color: AppColors.primary,
                   size: 20,
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+          ],
+          GestureDetector(
+            onTap: _openMyPosts,
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.primaryGradient,
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.3),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                PhosphorIconsRegular.layout,
+                color: Colors.white,
+                size: 19,
+              ),
+            ),
+          ),
         ],
       ),
     );

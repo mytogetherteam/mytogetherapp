@@ -32,6 +32,32 @@ class MarketplaceRepository {
     );
   }
 
+  Future<PagedApiResult<MarketplacePost>> mine({
+    int page = 1,
+    int size = 12,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _dio.get(
+      '${ApiClient.apiPrefix}/user/item-posts/mine',
+      queryParameters: {'page': page, 'size': size, 'type': 'MARKET'},
+      cancelToken: cancelToken,
+    );
+    final items = ApiResponseUtils.parseContentPage(
+      response.data,
+      MarketplacePost.fromJson,
+    );
+    return PagedApiResult.fromBody(
+      body: response.data,
+      page: page,
+      pageSize: size,
+      items: items,
+    );
+  }
+
+  Future<void> delete(int id) async {
+    await _dio.delete('${ApiClient.apiPrefix}/user/item-posts/$id');
+  }
+
   Future<MarketplacePost> one(int id) async {
     final response = await _dio.get(
       '${ApiClient.apiPrefix}/user/item-posts/$id',

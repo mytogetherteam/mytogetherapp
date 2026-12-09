@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
@@ -309,14 +310,12 @@ class _MarketplaceCreatePageState extends State<MarketplaceCreatePage> {
             ),
           ],
         ),
-        body: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                children: [
+        body: SafeArea(
+          top: false,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+            children: [
                   Row(
                     children: [
                       MarketplaceAvatar(
@@ -385,15 +384,17 @@ class _MarketplaceCreatePageState extends State<MarketplaceCreatePage> {
                     minLines: 4,
                     maxLines: 10,
                     maxLength: 2000,
-                    style: AppFonts.poppins(
-                      fontSize: 17.5,
-                      height: 1.45,
-                      color: const Color(0xFF111827),
+                    style: GoogleFonts.notoSansMyanmar(
+                      fontSize: 13,
+                      height: 1.5,
+                      color: Colors.black87,
+                      fontWeight: FontWeight.w400,
                     ),
                     decoration: InputDecoration(
                       hintText: context.tr('marketplace.description_hint'),
-                      hintStyle: AppFonts.poppins(
-                        fontSize: 17.5,
+                      hintStyle: GoogleFonts.notoSansMyanmar(
+                        fontSize: 13,
+                        height: 1.5,
                         color: const Color(0xFF9CA3AF),
                       ),
                       border: InputBorder.none,
@@ -584,78 +585,8 @@ class _MarketplaceCreatePageState extends State<MarketplaceCreatePage> {
                         ),
                       ],
                     ),
-                  ),
-                ],
               ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: Color(0xFFEAECEF))),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: [
-                    Text(
-                      context.tr('marketplace.add_photo'),
-                      style: AppFonts.poppins(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF374151),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '($_photoCount/6)',
-                      style: AppFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const Spacer(),
-                    _DockActionButton(
-                      icon: PhosphorIcons.imagesFill,
-                      onTap: _pickFromGallery,
-                    ),
-                    const SizedBox(width: 10),
-                    _DockActionButton(
-                      icon: PhosphorIcons.cameraFill,
-                      onTap: _pickFromCamera,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DockActionButton extends StatelessWidget {
-  const _DockActionButton({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.primary.withValues(alpha: 0.1),
-      shape: const CircleBorder(),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: ShaderMask(
-            shaderCallback: (bounds) =>
-                AppColors.primaryGradient.createShader(bounds),
-            child: Icon(icon, size: 22, color: Colors.white),
+            ],
           ),
         ),
       ),
