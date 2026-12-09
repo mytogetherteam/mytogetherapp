@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
 import 'package:mytogetherapp/features/auth/data/repositories/user_location_repository.dart';
+import 'package:mytogetherapp/features/home/data/nearby_radius.dart';
 
 /// Lightweight metadata for a live Flash Sale menu item.
 class FlashItemMeta {
@@ -124,7 +125,7 @@ class FlashItemsCache extends ChangeNotifier {
   /// Ensures the cache has been populated recently without redundant API calls.
   Future<void> ensureLoaded({
     bool force = false,
-    double radiusKm = 20,
+    double? radiusKm,
   }) {
     if (!AuthService().isLoggedIn) return Future.value();
     if (!force &&
@@ -143,10 +144,11 @@ class FlashItemsCache extends ChangeNotifier {
     return future;
   }
 
-  Future<void> _fetch({required double radiusKm}) async {
+  Future<void> _fetch({double? radiusKm}) async {
     try {
       final coords =
           await UserLocationRepository.instance.resolveActiveCoordinates();
+      final km = radiusKm ?? await NearbyRadius.currentKm();
       final response = await ApiClient().dio.get(
         '${ApiClient.apiPrefix}/user/flash-events',
         queryParameters: {
@@ -154,7 +156,7 @@ class FlashItemsCache extends ChangeNotifier {
           'size': 40,
           'latitude': coords.lat,
           'longitude': coords.lon,
-          'radiusKm': radiusKm,
+          'radiusKm': km,
           'deliveryEnabled': true,
         },
         options: Options(

@@ -54,7 +54,11 @@ class NotificationModel {
     );
     final itemPostId = _parseReferenceId(dataMap?['itemPostId']);
     if (mainType == 'SOCIAL') {
-      referenceId = itemPostId ?? _parseReferenceId(dataMap?['postId']) ?? referenceId;
+      referenceId =
+          itemPostId ?? _parseReferenceId(dataMap?['postId']) ?? referenceId;
+      if (subType == 'COUPON_PUBLISHED') {
+        referenceId = _parseReferenceId(dataMap?['shopId']) ?? referenceId;
+      }
     }
     if (mainType == 'FLASH') {
       referenceId = _parseReferenceId(dataMap?['flashEventId']) ?? referenceId;
@@ -101,6 +105,9 @@ class NotificationModel {
       (type == 'POST_LIKED' || type == 'POST_COMMENTED') &&
       referenceId != null;
 
+  /// A public coupon was published for people near the shop.
+  bool get isCouponNotification =>
+      type == 'COUPON_PUBLISHED' && referenceId != null;
   /// A flash drop or sale just started, or a sale is in its last hour.
   bool get isFlashNotification =>
       type == 'FLASH_SALE_ENDING' || type == 'FLASH_EVENT_STARTED';

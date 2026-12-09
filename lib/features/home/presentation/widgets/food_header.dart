@@ -287,6 +287,7 @@ class _FoodHeaderState extends State<FoodHeader> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => LocationSelectionModal(
+        showSearchAndMap: false,
         onLocationSelected: (_) {
           if (mounted) {
             _syncDisplayLocation();

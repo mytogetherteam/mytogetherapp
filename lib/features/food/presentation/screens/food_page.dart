@@ -244,7 +244,6 @@ class _FoodPageState extends State<FoodPage> {
                         ),
                         const SizedBox(height: 28),
                         const FlashEventsSection(
-                          radiusKm: 20,
                           topGap: 0,
                           gapBelow: 22,
                         ),
