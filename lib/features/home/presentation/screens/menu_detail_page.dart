@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../widgets/image_skeleton_loader.dart';
 import '../widgets/review_card.dart';
@@ -32,6 +33,7 @@ import '../../../../core/presentation/widgets/gradient_text.dart';
 import '../../../../core/presentation/widgets/full_screen_image_viewer.dart';
 import '../../../../core/presentation/widgets/app_dialog.dart';
 import '../../../wishlist/presentation/screens/wishlist_page.dart';
+import '../../share_links.dart';
 
 class MenuDetailPage extends StatefulWidget {
   final String id;
@@ -392,6 +394,47 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
       }
     }
     return names;
+  }
+
+  Future<void> _shareDish(BuildContext buttonContext) async {
+    HapticFeedback.lightImpact();
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    final food = _currentFood;
+    final dishId = food?.id ?? int.tryParse(widget.id);
+    if (dishId == null || dishId <= 0) return;
+    final dish = food?.name ?? widget.title;
+    final shop = food?.shopName ?? widget.restaurantName;
+    final intro = shop.trim().isEmpty
+        ? context.tr('menu.share_text_plain').replaceAll('{dish}', dish)
+        : context
+            .tr('menu.share_text')
+            .replaceAll('{dish}', dish)
+            .replaceAll('{shop}', shop);
+    final link = dishShareLink(
+      dishId: dishId,
+      shopName: food?.shopNameEn ?? widget.restaurantName,
+      dishName: food?.nameEn ?? widget.title,
+    );
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: '$intro\n$link',
+          subject: dish,
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        AppDialog.showToast(
+          context,
+          context.tr('social.share_failed'),
+          isError: true,
+        );
+      }
+    }
   }
 
   void _syncWithCart() {
@@ -1082,10 +1125,12 @@ class _MenuDetailPageState extends State<MenuDetailPage> {
                         ),
                       ),
                     ),
-                    _buildCircleIconButton(
-                      icon: PhosphorIcons.shareNetwork,
-                      onPressed: () {},
-                      isScrolled: _isScrolled,
+                    Builder(
+                      builder: (buttonContext) => _buildCircleIconButton(
+                        icon: PhosphorIcons.shareNetwork,
+                        onPressed: () => _shareDish(buttonContext),
+                        isScrolled: _isScrolled,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     _buildCircleIconButton(

@@ -170,6 +170,11 @@ const Map<String, String> kThTranslations = {
   'social.likes_count': 'ถูกใจ',
   'social.viewers_count': 'ผู้รับชม',
   'social.share_profile': 'แชร์โปรไฟล์',
+  'social.share_failed': 'แชร์ไม่สำเร็จ ลองอีกครั้ง',
+  'social.share_post_text': 'ดูโพสต์นี้บน MyTogether',
+  'menu.share_text': 'ลอง {dish} จาก {shop} บน MyTogether!',
+  'menu.share_text_plain': 'ลอง {dish} บน MyTogether!',
+  'restaurant.share_text': 'ดู {shop} บน MyTogether!',
   'social.no_posts_creator': 'ยังไม่มีโพสต์จากผู้ใช้นี้',
 
   // Profile page

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:mytogetherapp/core/auth/auth_service.dart';
 import 'package:mytogetherapp/core/auth/guest_auth_guard.dart';
 import 'package:mytogetherapp/core/localization/app_translations.dart';
@@ -15,6 +16,7 @@ import 'package:mytogetherapp/features/wishlist/data/repositories/wishlist_repos
 import '../../data/models/post_dto.dart';
 import '../../data/models/social_reaction.dart';
 import '../../data/repositories/social_posts_repository.dart';
+import '../../post_share_link.dart';
 import 'package:video_player/video_player.dart';
 import 'package:mytogetherapp/core/network/api_client.dart';
 import 'package:mytogetherapp/core/network/media_url.dart';
@@ -891,6 +893,8 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
   int _mediaIndex = 0;
   late PageController _horizontalController;
   final GlobalKey _likeKey = GlobalKey();
+  final GlobalKey _shareKey = GlobalKey();
+  bool _sharing = false;
   final List<_HeartBurst> _bursts = [];
   bool _viewRecorded = false;
   OverlayEntry? _reactionEntry;
@@ -1248,6 +1252,38 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
       );
     } finally {
       _saving = false;
+    }
+  }
+
+  Future<void> _sharePost() async {
+    if (_sharing) return;
+    _sharing = true;
+    AppHaptics.buttonTap();
+    final box = _shareKey.currentContext?.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    final link = postShareLink(widget.post.id);
+    final author = widget.post.author.displayName.trim();
+    final intro = context.tr('social.share_post_text');
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: author.isEmpty ? '$intro\n$link' : '$intro · $author\n$link',
+          subject: intro,
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        AppDialog.showToast(
+          context,
+          context.tr('social.share_failed'),
+          isError: true,
+        );
+      }
+    } finally {
+      _sharing = false;
     }
   }
 
@@ -1828,6 +1864,15 @@ class _SocialFeedItemState extends State<_SocialFeedItem> {
                         _saved ? const Color(0xFFFFC107) : Colors.white,
                     onTap: _toggleSave,
                   ),
+                  if (widget.post.isActive) ...[
+                    const SizedBox(height: 14),
+                    _RailAction(
+                      key: _shareKey,
+                      icon: PhosphorIcons.shareFatFill,
+                      label: context.tr('social.share'),
+                      onTap: _sharePost,
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   _RailAction(
                     icon: PhosphorIcons.dotsThreeCircle,
@@ -2569,6 +2614,7 @@ class _RailAction extends StatelessWidget {
   final VoidCallback? onTap;
 
   const _RailAction({
+    super.key,
     required this.icon,
     required this.label,
     this.iconColor = Colors.white,

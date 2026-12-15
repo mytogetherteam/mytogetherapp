@@ -18,6 +18,7 @@ import "../../../../core/presentation/widgets/app_dialog.dart";
 import "package:mytogetherapp/core/auth/guest_auth_guard.dart";
 import "../widgets/place_card.dart";
 import "../../data/repositories/places_repository.dart";
+import "../../share_links.dart";
 
 class PlaceDetailPage extends StatefulWidget {
   final PlaceDto place;
@@ -251,16 +252,36 @@ class _PlaceDetailPageState extends State<PlaceDetailPage>
     if (mounted) AppDialog.showUnavailable(context);
   }
 
-  Future<void> _sharePlace() async {
-    final title = widget.place.displayTitle;
-    final location = widget.place.locationName;
-    final mapUrl = widget.place.googleMapsUrl ??
-        (widget.place.latitude != null && widget.place.longitude != null
-            ? "https://www.google.com/maps/search/?api=1&query=${widget.place.latitude},${widget.place.longitude}"
-            : "");
-    final text = "Check out $title ($location) on MyTogether!\n$mapUrl";
-    // ignore: deprecated_member_use
-    await Share.share(text);
+  Future<void> _sharePlace(BuildContext buttonContext) async {
+    HapticFeedback.lightImpact();
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    final place = widget.place;
+    final link = placeShareLink(placeId: place.id, title: place.titleEn);
+    final text = context
+        .tr('place.share_text')
+        .replaceAll('{title}', place.displayTitle)
+        .replaceAll(' {url}', '\n$link')
+        .replaceAll('{url}', '\n$link');
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: place.displayTitle,
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        AppDialog.showToast(
+          context,
+          context.tr('social.share_failed'),
+          isError: true,
+        );
+      }
+    }
   }
 
   static String _activityIcon(String key) {
@@ -1140,13 +1161,15 @@ class _PlaceDetailPageState extends State<PlaceDetailPage>
                         ),
                       ],
                     ),
-                    child: IconButton(
-                      icon: const Icon(
-                        PhosphorIcons.shareNetworkFill,
-                        color: Colors.black87,
-                        size: 22,
+                    child: Builder(
+                      builder: (buttonContext) => IconButton(
+                        icon: const Icon(
+                          PhosphorIcons.shareNetworkFill,
+                          color: Colors.black87,
+                          size: 22,
+                        ),
+                        onPressed: () => _sharePlace(buttonContext),
                       ),
-                      onPressed: _sharePlace,
                     ),
                   ),
                   const SizedBox(width: 12),

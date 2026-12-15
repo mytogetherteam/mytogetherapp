@@ -80,14 +80,28 @@
                     android:host="api.mytogether.org"
                     android:pathPrefix="/p/" />
             </intent-filter>
+            <!-- Shared links: /p/{id}, /shop/{name}-{id}, /place/{name}-{id},
+                 and dishes at /{shop}/{dish}-{id} -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="mytogether.org" />
+                <data android:pathPrefix="/p/" />
+                <data android:pathPrefix="/shop/" />
+                <data android:pathPrefix="/place/" />
+                <data android:pathPattern="/.*/.*-.*" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="mytogether"
-                    android:host="p"
-                    android:pathPrefix="/" />
+                <data android:scheme="mytogether" />
+                <data android:host="p" />
+                <data android:host="dish" />
+                <data android:host="shop" />
+                <data android:host="place" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

@@ -4,18 +4,23 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:mytogetherapp/app.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../home/presentation/screens/restaurant_detail_page.dart';
+import '../home/presentation/screens/shared_dish_page.dart';
+import '../home/presentation/screens/shared_place_page.dart';
+import '../home/share_links.dart';
 import 'post_share_link.dart';
 import 'presentation/screens/shared_post_page.dart';
 
-/// Opens a shared post when the phone hands the app a `/p/:id` link.
+/// Opens a shared post, dish, shop, or place when the phone hands the app its link.
 class PostLinkListener {
   PostLinkListener._();
 
   static final PostLinkListener instance = PostLinkListener._();
 
   StreamSubscription<Uri>? _subscription;
-  int? _lastPostId;
+  String? _lastLink;
   DateTime? _lastAt;
   bool _started = false;
 
@@ -36,21 +41,47 @@ class PostLinkListener {
   }
 
   Future<void> _open(Uri uri) async {
-    final id = postIdFromShareLink(uri);
-    if (id == null) return;
+    final target = _targetFor(uri);
+    if (target == null) {
+      // The phone can hand over mytogether.org pages that are not shared links.
+      if (isWebsiteLink(uri)) {
+        unawaited(launchUrl(uri, mode: LaunchMode.inAppWebView));
+      }
+      return;
+    }
+
+    final (key, page) = target;
     final now = DateTime.now();
-    if (_lastPostId == id &&
+    if (_lastLink == key &&
         _lastAt != null &&
         now.difference(_lastAt!) < const Duration(seconds: 2)) {
       return;
     }
-    _lastPostId = id;
+    _lastLink = key;
     _lastAt = now;
     _navigateWhenReady((nav) {
-      nav.push(
-        MaterialPageRoute(builder: (_) => SharedPostPage(postId: id)),
-      );
+      nav.push(MaterialPageRoute(builder: (_) => page()));
     });
+  }
+
+  (String, Widget Function())? _targetFor(Uri uri) {
+    final postId = postIdFromShareLink(uri);
+    if (postId != null) {
+      return ('p/$postId', () => SharedPostPage(postId: postId));
+    }
+    final shopId = shopIdFromShareLink(uri);
+    if (shopId != null) {
+      return ('shop/$shopId', () => RestaurantDetailPage(id: '$shopId'));
+    }
+    final placeId = placeIdFromShareLink(uri);
+    if (placeId != null) {
+      return ('place/$placeId', () => SharedPlacePage(placeId: placeId));
+    }
+    final dishId = dishIdFromShareLink(uri);
+    if (dishId != null) {
+      return ('dish/$dishId', () => SharedDishPage(dishId: dishId));
+    }
+    return null;
   }
 
   void _navigateWhenReady(

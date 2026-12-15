@@ -13,9 +13,11 @@ import '../../../../core/utils/delivery_fee_estimate.dart';
 import '../../../cart/presentation/screens/order_summary_page.dart';
 import 'package:mytogetherapp/core/theme/app_fonts.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../widgets/image_skeleton_loader.dart';
 import '../../data/repositories/restaurant_repository.dart';
+import '../../share_links.dart';
 import '../../../wishlist/data/repositories/wishlist_repository.dart';
 import '../../../wishlist/presentation/screens/wishlist_page.dart';
 import '../../data/ordered_before_store.dart';
@@ -1518,6 +1520,16 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
                           ),
                         ),
                         const SizedBox(width: 8),
+                        Builder(
+                          builder: (buttonContext) =>
+                              _buildCircleIconButtonSmooth(
+                            icon: PhosphorIcons.shareNetwork,
+                            onPressed: () => _shareShop(buttonContext),
+                            backgroundColor: btnBgColor,
+                            iconColor: btnIconColor,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         _buildCircleIconButtonSmooth(
                           icon: _isFavorite
                               ? PhosphorIcons.heartFill
@@ -2231,6 +2243,42 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage>
         ),
       ),
     );
+  }
+
+  Future<void> _shareShop(BuildContext buttonContext) async {
+    final shopId = int.tryParse(widget.id);
+    if (shopId == null || shopId <= 0) return;
+    HapticFeedback.lightImpact();
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    final shop = _currentRestaurant;
+    final name = shop?.name ?? widget.name ?? '';
+    final link = shopShareLink(
+      shopId: shopId,
+      shopName: shop?.nameEn ?? widget.name,
+    );
+    final text = name.trim().isEmpty
+        ? '$link'
+        : '${context.tr('restaurant.share_text').replaceAll('{shop}', name)}\n$link';
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: name,
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        AppDialog.showToast(
+          context,
+          context.tr('social.share_failed'),
+          isError: true,
+        );
+      }
+    }
   }
 
   Widget _buildCircleIconButtonSmooth({
